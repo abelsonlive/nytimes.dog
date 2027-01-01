@@ -2,7 +2,7 @@
 
 The New York Times, but every picture is a dog. Two ways to read it:
 
-- **The site**: [abelsonlive.github.io/nytimes.dog](https://abelsonlive.github.io/nytimes.dog/) —
+- **The site**: [nytimes.dog](https://nytimes.dog/) —
   a snapshot of the nytimes.com homepage with dogs, rebuilt every hour by a
   GitHub Action (`.github/workflows/pages.yml`). `build.py` renders the
   homepage in Chromium (nytimes.com blocks plain HTTP), swaps every picture

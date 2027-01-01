@@ -39,7 +39,7 @@ PROXY_URL = os.environ.get("PROXY_URL")
 # Override with SITE_BASE for local testing or a custom domain (CNAME).
 OWNER_REPO = os.environ.get("GITHUB_REPOSITORY", "abelsonlive/nytimes.dog")
 _owner, _repo = OWNER_REPO.split("/")
-SITE_BASE = os.environ.get("SITE_BASE", f"https://{_owner}.github.io/{_repo}/")
+SITE_BASE = os.environ.get("SITE_BASE", "https://nytimes.dog/")
 GIF_PREFIX = SITE_BASE + "gifs/"
 
 IMG_EXT = re.compile(r"\.(jpe?g|png|webp|avif|gif)(\?|#|$)", re.I)
@@ -327,6 +327,7 @@ def main():
         '<span id="nytimes-dog-built"></span>', f'<span id="nytimes-dog-built">Fetched {built}</span>'
     )
     (OUT / "index.html").write_text(page_out)
+    (OUT / "CNAME").write_text("nytimes.dog\n")
     (OUT / ".nojekyll").touch()
     print(f"Swapped {deck.dealt} pictures for {len(gifs)} dogs. Site written to {OUT}")
 
