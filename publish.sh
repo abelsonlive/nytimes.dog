@@ -25,8 +25,15 @@ fi
 rsync -a --delete --exclude=.git site/ "$WORK/"
 cd "$WORK"
 git add -A
-if git diff --cached --quiet; then
+if git diff --cached --quiet && git rev-parse --verify origin/gh-pages >/dev/null 2>&1; then
   echo "No changes; skipping push"
+elif git rev-parse --verify origin/gh-pages >/dev/null 2>&1; then
+  # Amend + force-push: snapshots are disposable, and the GIF inventory keeps
+  # growing — don't accumulate every frame of it in branch history.
+  git -c user.name='nytimes.dog bot' -c user.email='nytimes.dog@users.noreply.github.com' \
+    commit -q --amend -m "Snapshot $(date -u '+%Y-%m-%d %H:%M UTC')"
+  git push -q --force origin gh-pages
+  echo "Pushed gh-pages"
 else
   git -c user.name='nytimes.dog bot' -c user.email='nytimes.dog@users.noreply.github.com' \
     commit -q -m "Snapshot $(date -u '+%Y-%m-%d %H:%M UTC')"

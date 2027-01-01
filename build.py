@@ -305,7 +305,11 @@ def fetch():
 
 
 def main():
-    gifs = json.loads((ROOT / "gifs" / "list.json").read_text())
+    # Another process keeps adding GIFs to this repo; take the union of
+    # list.json and whatever .gif files are actually present.
+    listed = json.loads((ROOT / "gifs" / "list.json").read_text())
+    on_disk = [p.name for p in (ROOT / "gifs").glob("*.gif")]
+    gifs = list(dict.fromkeys([*listed, *on_disk]))
     page = fetch()
 
     gif_urls = json.dumps([GIF_PREFIX + g for g in gifs])
