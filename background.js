@@ -84,19 +84,29 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   return true;
 });
 
-// First install: load the built-in dogs and switch them on for the Times.
+// Load built-in dogs this browser has not had yet: all of them on first install, only the new
+// ones after an update. Dogs the user removed stay removed.
 async function addDogs() {
-  if ((await listSets()).length) return;
   const names = await (await fetch('gifs/list.json')).json();
-  const setId = await addSet('Dogs');
-  for (const name of names) {
-    await addGif(setId, name, await (await fetch(`gifs/${name}`)).blob());
+  let { dogs } = await chrome.storage.local.get('dogs'); // { setId, added: [file names] }
+  if (!dogs) {
+    const set = (await listSets()).find(({ name }) => name === 'Dogs');
+    dogs = set
+      ? { setId: set.id, added: names.slice(0, 25) } // version 1.0.0 came with the first 25
+      : { setId: await addSet('Dogs'), added: [] };
+    if (!set) await chrome.storage.local.set({ sites: { 'www.nytimes.com': dogs.setId } });
   }
-  await chrome.storage.local.set({ sites: { 'www.nytimes.com': setId } });
+  if (!(await listSets()).some(({ id }) => id === dogs.setId)) return; // the set was deleted
+
+  for (const name of names.filter(name => !dogs.added.includes(name))) {
+    await addGif(dogs.setId, name, await (await fetch(`gifs/${name}`)).blob());
+    dogs.added.push(name);
+    await chrome.storage.local.set({ dogs });
+  }
 }
 
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
-  if (reason === 'install') await addDogs();
+  await addDogs();
   await registerSites(); // Chrome drops registered scripts when an extension updates.
   if (reason === 'install') chrome.tabs.create({ url: 'https://www.nytimes.com/' });
 });

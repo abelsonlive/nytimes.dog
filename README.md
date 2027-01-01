@@ -28,6 +28,9 @@ Just go to `www.nytimes.com`. Articles and section pages get dogs too, not only 
 Click the extension's icon to turn the dogs off, or to turn them on at another site.
 **Manage GIFs** lets you remove dogs or add your own. Logos and small icons are left alone.
 
+To get newly added dogs, run `git pull`, then click the reload arrow on nytimes.dog at
+`chrome://extensions`. Dogs you removed stay removed.
+
 If you move the folder, click **Load unpacked** again and choose it in its new place. Don't click
 **Remove** first: that deletes any GIFs you added.
 

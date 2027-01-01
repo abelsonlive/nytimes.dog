@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "nytimes.dog",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "The New York Times, but every picture is a dog.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqy9YCrPmReD4b9Adz2j2u7MsgLlUJOw1/zd+WZ6MVgEQD1kmgHTMaeulKKWLARYCrwzZyk0JkPewQmOeEB9iHgxkEfA3O+wvnmATMfDIJ0yTSKrooeYqe5WKlPHJmkNw4L5lUwT96YxcXYkW8q6cdl9JaHZP7YJFSAJHRobBJ+edMYopFV9Rc5o9iZ/IQY6+Bvx88QgW/0rt85N/JdtrgvuXeK+ZEzNmdEeK1bYcX6XtikR/C6JH9+GPHHmnKJRIoYgmkc7sODkOSRwbFyaF4J1mbsdvCv38c9VP9YMyKVJVHuOEwN9qw4Lr09G86YNSMFuQNAOFz1IcjGzN7VWndQIDAQAB",
   "minimum_chrome_version": "120",
