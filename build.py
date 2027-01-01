@@ -14,7 +14,6 @@ import random
 import re
 import shutil
 import urllib.request
-from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -39,7 +38,7 @@ PROXY_URL = os.environ.get("PROXY_URL")
 # Override with SITE_BASE for local testing or a custom domain (CNAME).
 OWNER_REPO = os.environ.get("GITHUB_REPOSITORY", "abelsonlive/nytimes.dog")
 _owner, _repo = OWNER_REPO.split("/")
-SITE_BASE = os.environ.get("SITE_BASE", "https://nytimes.dog/")
+SITE_BASE = os.environ.get("SITE_BASE", "//nytimes.dog/")
 GIF_PREFIX = SITE_BASE + "gifs/"
 
 IMG_EXT = re.compile(r"\.(jpe?g|png|webp|avif|gif)(\?|#|$)", re.I)
@@ -130,10 +129,7 @@ class Dogifier(HTMLParser):
         self.emit_tag(tag, self.dogify_attrs(tag, attrs), self_closing)
         if tag == "head":
             self.out(f'<base href="{SOURCE}">')
-            self.out(BANNER_CSS)
             self.out(self.runtime_js)
-        elif tag == "body":
-            self.out(BANNER_HTML)
 
     def handle_endtag(self, tag):
         if tag == "style":
@@ -234,26 +230,6 @@ DOGIFY_JS = r"""
 </script>
 """
 
-BANNER_CSS = """
-<style id="nytimes-dog-banner">
-#nytimes-dog-banner{position:fixed;top:0;left:0;right:0;z-index:2147483647;
-background:#111;color:#fff;font:14px/1.4 -apple-system,Helvetica,Arial,sans-serif;
-padding:6px 12px;display:flex;gap:12px;align-items:center}
-#nytimes-dog-banner a{color:#ffd479}
-body{padding-top:32px !important}
-</style>
-"""
-
-BANNER_HTML = """
-<div id="nytimes-dog-banner">
-  <strong>nytimes.dog</strong>
-  <span>The New York Times, but every picture is a dog.</span>
-  <span id="nytimes-dog-built"></span>
-  <a href="https://www.nytimes.com/">Original &rarr; nytimes.com</a>
-</div>
-"""
-
-
 def fetch_urllib():
     req = urllib.request.Request(SOURCE, headers={"User-Agent": USER_AGENT})
     opener = urllib.request.build_opener(
@@ -326,10 +302,7 @@ def main():
     OUT.mkdir()
     shutil.copytree(ROOT / "gifs", OUT / "gifs")
 
-    built = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    page_out = "".join(dogifier.result).replace(
-        '<span id="nytimes-dog-built"></span>', f'<span id="nytimes-dog-built">Fetched {built}</span>'
-    )
+    page_out = "".join(dogifier.result)
     (OUT / "index.html").write_text(page_out)
     (OUT / "CNAME").write_text("nytimes.dog\n")
     (OUT / ".nojekyll").touch()
