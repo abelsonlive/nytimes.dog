@@ -1,0 +1,25 @@
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f4f3ef, #191a1c);
+  --card: light-dark(#ffffff, #232528);
+  --ink: light-dark(#1b1c1e, #ecebe7);
+  --soft: light-dark(#63655f, #a2a39e);
+  --line: light-dark(#dcdad2, #393b3f);
+  --mark: light-dark(#0b6e4f, #5fc79f);
+  --on-mark: light-dark(#ffffff, #10231c);
+  --bad: light-dark(#b3261e, #f2938c);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, sans-serif; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button, select, input[type="text"], input[type="number"], textarea {
+  background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px;
+}
+button { cursor: pointer; }
+button:hover { border-color: var(--soft); }
+button.main { background: var(--mark); border-color: var(--mark); color: var(--on-mark); }
+button.quiet { background: none; border-color: transparent; padding-inline: 6px; color: var(--soft); }
+button.quiet:hover { color: var(--ink); text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
+.soft { color: var(--soft); }

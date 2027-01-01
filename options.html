@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>nytimes.dog: your GIFs</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 24px 64px; display: grid; grid-template-columns: 200px 1fr; gap: 32px; }
+  @media (max-width: 720px) { main { grid-template-columns: 1fr; } }
+  h1 { font-size: 20px; margin: 0 0 16px; }
+  #sets { list-style: none; margin: 0 0 8px; padding: 0; }
+  #sets button { width: 100%; display: flex; justify-content: space-between; gap: 8px; border-color: transparent; background: none; text-align: left; overflow-wrap: anywhere; }
+  #sets button:hover { background: var(--card); }
+  #sets [aria-current="true"] { background: var(--card); border-color: var(--line); font-weight: 600; }
+  #sets span { color: var(--soft); font-weight: 400; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+  #name { flex: 1; min-width: 0; font-size: 20px; font-weight: 600; background: none; border-color: transparent; margin-left: -12px; }
+  #name:hover, #name:focus { border-color: var(--line); background: var(--card); }
+  #drop { border: 1.5px dashed var(--line); border-radius: 8px; padding: 24px; background: var(--card); text-align: center; }
+  body.dragging #drop { border-color: var(--mark); }
+  #drop p { margin: 0 0 12px; }
+  #links { margin-top: 12px; }
+  #links summary { cursor: pointer; color: var(--soft); }
+  #links textarea { width: 100%; margin: 8px 0; resize: vertical; }
+  #message { min-height: 1.45em; margin: 12px 0; white-space: pre-line; }
+  #message.bad { color: var(--bad); }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+  figure { margin: 0; position: relative; }
+  figure img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: var(--line); }
+  figcaption { font-size: 12px; color: var(--soft); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  figure button { position: absolute; top: 6px; right: 6px; padding: 2px 8px; font-size: 12px; opacity: 0; }
+  figure:hover button, figure button:focus-visible { opacity: 1; }
+  #settings { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--line); }
+  #settings label { display: block; margin-top: 12px; }
+  #settings input[type="number"] { width: 72px; padding: 4px 8px; }
+</style>
+<main>
+  <nav>
+    <h1>GIF sets</h1>
+    <ul id="sets"></ul>
+    <button id="new">New set</button>
+    <section id="settings">
+      <label><input type="checkbox" id="videos"> Swap videos too</label>
+      <label>Leave alone anything under <input type="number" id="minSize" min="1" max="500"> pixels</label>
+    </section>
+  </nav>
+  <section>
+    <header>
+      <input type="text" id="name" aria-label="Set name">
+      <button id="delete" class="quiet">Delete set</button>
+    </header>
+    <div id="drop">
+      <p>Drop GIFs or a whole folder here</p>
+      <button id="pick" class="main">Choose files</button>
+      <input type="file" id="files" accept="image/*" multiple hidden>
+    </div>
+    <details id="links">
+      <summary>Add from links</summary>
+      <textarea id="urls" rows="3" aria-label="GIF links, one per line" placeholder="https://example.com/cat.gif"></textarea>
+      <button id="fetch">Add links</button>
+    </details>
+    <p id="message" role="status"></p>
+    <div id="grid"></div>
+  </section>
+</main>
+<script type="module" src="options.js"></script>
+</html>

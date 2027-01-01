@@ -1,0 +1,29 @@
+# nytimes.dog
+
+The New York Times, but every picture is a dog. It is the real nytimes.com, in your own browser:
+links, search, your login and live updates all work as usual.
+
+## Install
+
+1. Open `chrome://extensions` and turn on **Developer mode** (top right).
+2. Click **Load unpacked** and choose this folder.
+
+The Times opens by itself, with dogs. Works in Chrome 120 or later.
+
+## Use
+
+Just go to `www.nytimes.com`. Articles and section pages get dogs too, not only the homepage.
+
+Click the extension's icon to turn the dogs off, or to turn them on at another site.
+**Manage GIFs** lets you remove dogs or add your own. Logos and small icons are left alone.
+
+If you move the folder, click **Load unpacked** again and choose it in its new place. Don't click
+**Remove** first: that deletes any GIFs you added.
+
+If you also use the original gifswap extension, keep it off for nytimes.com. Otherwise both will
+try to swap the same pictures.
+
+## The dogs
+
+The GIFs are cut from free-licensed videos on Wikimedia Commons. `gifs/CREDITS.md` lists the
+authors and licences.

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>nytimes.dog</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  body { width: 280px; padding: 16px; }
+  #host { font-weight: 600; overflow-wrap: anywhere; }
+  label { display: block; margin-top: 12px; }
+  select { width: 100%; margin-top: 4px; }
+  #toggle { width: 100%; margin-top: 12px; padding-block: 8px; }
+  #status { margin: 8px 0 0; }
+  footer { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+  footer button { margin-left: -6px; }
+</style>
+<div id="host"></div>
+<div id="controls" hidden>
+  <label>GIF set <select id="set"></select></label>
+  <button id="toggle" class="main"></button>
+</div>
+<p id="status" class="soft"></p>
+<footer><button id="manage" class="quiet">Manage GIFs</button></footer>
+<script type="module" src="popup.js"></script>
+</html>
