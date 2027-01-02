@@ -94,7 +94,7 @@ class Dogifier(HTMLParser):
     def dogify_attrs(self, tag, attrs):
         new, gif = [], None
         for name, value in attrs:
-            if tag == "img" and name in ("srcset", "sizes", "loading"):
+            if tag == "img" and name in ("srcset", "sizes"):
                 continue
             if tag == "source" and name in ("srcset", "sizes"):
                 continue
@@ -105,6 +105,10 @@ class Dogifier(HTMLParser):
         if tag == "img" and "src" in names:
             gif = self.deck.next()
             new = [("src", gif) if n == "src" else (n, v) for n, v in new]
+            # Lazy-load: 150+ animated GIFs fetching at once chokes connections
+            # and decode memory (partial checkerboard renders).
+            new = [(n, v) for n, v in new if n not in ("loading", "decoding")]
+            new += [("loading", "lazy"), ("decoding", "async")]
         elif tag == "source" and "srcset" in names:
             gif = self.deck.next()
             new.append(("srcset", gif))
@@ -129,6 +133,7 @@ class Dogifier(HTMLParser):
         self.emit_tag(tag, self.dogify_attrs(tag, attrs), self_closing)
         if tag == "head":
             self.out(f'<base href="{SOURCE}">')
+            self.out(CREDIT)
             self.out(self.runtime_js)
 
     def handle_endtag(self, tag):
@@ -184,6 +189,8 @@ DOGIFY_JS = r"""
       if (!el.src.endsWith(url)) el.src = url;
       el.removeAttribute('srcset');
       el.removeAttribute('sizes');
+      el.loading = 'lazy';
+      el.decoding = 'async';
     } else if (el.localName === 'source') {
       if (el.srcset !== url) el.srcset = url;
     } else if (el.localName === 'video') {
@@ -191,6 +198,8 @@ DOGIFY_JS = r"""
       const img = document.createElement('img');
       img.src = gifFor(el);
       img.className = el.className;
+      img.loading = 'lazy';
+      img.decoding = 'async';
       img.style.cssText = el.style.cssText + ';width:100%;height:100%;object-fit:cover';
       el.replaceWith(img);
     }
@@ -224,11 +233,34 @@ DOGIFY_JS = r"""
     childList: true, subtree: true, attributes: true,
     attributeFilter: ['src', 'srcset', 'poster', 'style'],
   });
+  const zap = () => {
+    // NYT's layout JS is partly CORS-broken on our origin, leaving the stock
+    // ticker and subscribe strip colliding with the masthead. Hide them.
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let n;
+    while (n = w.nextNode()) {
+      if (/^(Nasdaq|S&P 500|Dow)$/.test((n.nodeValue || '').trim())) {
+        const item = n.parentElement.closest('section[class*=masthead] [data-testid="item"]');
+        if (item) item.style.display = 'none';
+      }
+    }
+    for (const el of document.querySelectorAll('[data-testid="onsite-messaging-unit-barOne"]')) {
+      el.style.display = 'none';
+    }
+  };
+  zap();
+  setInterval(zap, 3000);
   scan(document);
   setInterval(() => scan(document), 2000); // belt and braces
 })();
 </script>
 """
+
+CREDIT = """
+<div id="nytimes-dog-credit" style="position:fixed;top:6px;left:8px;z-index:2147483647;font-size:16px;line-height:1;opacity:.65;cursor:help">&#10067;<span style="display:none;position:absolute;top:20px;left:0;width:230px;background:#111;color:#fff;font:12px/1.5 -apple-system,Helvetica,Arial,sans-serif;padding:6px 9px;border-radius:4px;white-space:normal">parody site by <a href="https://brian.abelson.live" style="color:#ffd479">brian abelson</a>, creator of nytimes.cat</span></div>
+<style>#nytimes-dog-credit:hover{opacity:1 !important}#nytimes-dog-credit:hover span{display:block !important}</style>
+"""
+
 
 def fetch_urllib():
     req = urllib.request.Request(SOURCE, headers={"User-Agent": USER_AGENT})
