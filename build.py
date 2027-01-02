@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Fetch the nytimes.com homepage, swap every picture for a dog GIF, and emit a
-static site into ./site for GitHub Pages.
+"""Snapshot the nytimes.com homepage with every picture swapped for a dog, as a
+static site in ./site for GitHub Pages.
 
-Server-side port of the extension's content.js: every <img>, <picture> source,
-video poster and CSS background image gets a GIF from gifs/, chosen in shuffled
-round-robin order. A <base> tag points back at nytimes.com so scripts, fonts,
-links and anything we do not swap keep working.
+The page is rendered in Chromium, each picture is paired with its story's
+headline, and match.py picks the dog clip from dogs/ that fits it best. A
+<base> tag points back at nytimes.com so scripts, styles and links keep
+working; mirror/runtime.js keeps the dogs in place once those scripts run.
+
+  build.py                     scrape and build
+  build.py --capture FILE      reuse FILE if it exists, else scrape and save it
 """
 import html
 import json
@@ -13,9 +16,13 @@ import os
 import random
 import re
 import shutil
+import subprocess
+import sys
 import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
+
+import match
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "site"
@@ -33,43 +40,25 @@ USER_AGENT = random.choice(USER_AGENTS)
 # both fetch paths route through it. GitHub runner IPs already vary per run.
 PROXY_URL = os.environ.get("PROXY_URL")
 
-# Project pages live at https://<owner>.github.io/<repo>/. Gif URLs must be
-# fully qualified: <base href> sends even root-relative paths to nytimes.com.
-# Override with SITE_BASE for local testing or a custom domain (CNAME).
-OWNER_REPO = os.environ.get("GITHUB_REPOSITORY", "abelsonlive/nytimes.dog")
-_owner, _repo = OWNER_REPO.split("/")
+DOGS = ROOT / "dogs"
+# Clip URLs must name the host: <base href> sends everything else, even
+# root-relative paths, to nytimes.com. Override SITE_BASE to test locally.
 SITE_BASE = os.environ.get("SITE_BASE", "//nytimes.dog/")
-GIF_PREFIX = SITE_BASE + "gifs/"
+DOG_PREFIX = SITE_BASE + "dogs/"
 
 IMG_EXT = re.compile(r"\.(jpe?g|png|webp|avif|gif)(\?|#|$)", re.I)
 CSS_URL = re.compile(r"url\((['\"]?)(.*?)\1\)")
 
 
-class GifDeck:
-    """Shuffled round-robin over the GIF list, like nextGif() in content.js.
-    The first deal is always Ashley (Brian's dog), so she is near the top."""
-
-    def __init__(self, names, ashley=()):
-        self.names = names
-        self.ashley = list(ashley)
-        self.deck = []
-        self.dealt = 0
-
-    def next(self):
-        if self.dealt == 0 and self.ashley:
-            self.dealt += 1
-            return GIF_PREFIX + random.choice(self.ashley)
-        if not self.deck:
-            self.deck = self.names[:]
-            random.shuffle(self.deck)
-        self.dealt += 1
-        return GIF_PREFIX + self.deck.pop()
-
-
 class Dogifier(HTMLParser):
-    def __init__(self, deck, runtime_js):
+    """Re-emits the captured page with its pictures swapped. `chosen` maps the
+    data-dog number the capture put on each picture to a clip name."""
+
+    def __init__(self, chosen, spares, runtime_js):
         super().__init__(convert_charrefs=False)
-        self.deck = deck
+        self.chosen = chosen
+        self.spares = spares
+        self.result = []
         self.runtime_js = runtime_js
         self.in_style = False
 
@@ -93,51 +82,28 @@ class Dogifier(HTMLParser):
 
     def swap_style_urls(self, css):
         def repl(m):
-            return f'url("{self.deck.next()}")' if IMG_EXT.search(m.group(2)) else m.group(0)
+            return f'url("{DOG_PREFIX}{random.choice(self.spares)}.webp")' if IMG_EXT.search(m.group(2)) else m.group(0)
         return CSS_URL.sub(repl, css)
 
     def dogify_attrs(self, tag, attrs):
-        new, gif = [], None
-        for name, value in attrs:
-            if tag == "img" and name in ("srcset", "sizes"):
-                continue
-            if tag == "source" and name in ("srcset", "sizes"):
-                continue
-            if name == "style" and value and "url(" in value:
-                value = self.swap_style_urls(value)
-            new.append((name, value))
-        names = {n for n, _ in attrs}
-        if tag == "img" and ("src" in names or "srcset" in names):
-            # srcset-only imgs (lazy hydration) would otherwise lose their
-            # srcset to the strip above and render as empty boxes.
-            gif = self.deck.next()
-            new = [("src", gif) if n == "src" else (n, v) for n, v in new]
-            if "src" not in {n for n, _ in new}:
-                new.append(("src", gif))
-            # The gif's intrinsic size differs from the original's; strip
-            # width/height attrs and fill the container instead, or the image
-            # overflows its figure and overlaps neighboring headlines.
-            new = [(n, v) for n, v in new if n not in ("width", "height")]
-            new = [
-                (n, v + ";width:100%;height:100%;object-fit:cover") if n == "style" else (n, v)
-                for n, v in new
-            ]
-            if "style" not in {n for n, _ in new}:
-                new.append(("style", "width:100%;height:100%;object-fit:cover"))
-            # Lazy-load: 150+ animated GIFs fetching at once chokes connections
-            # and decode memory (partial checkerboard renders).
-            new = [(n, v) for n, v in new if n not in ("loading", "decoding")]
-            new += [("loading", "lazy"), ("decoding", "async")]
-        elif tag == "source" and "srcset" in names:
-            gif = self.deck.next()
-            new.append(("srcset", gif))
-        elif tag == "video" and "poster" in names:
-            gif = self.deck.next()
-            new = [("poster", gif) if n == "poster" else (n, v) for n, v in new]
-        elif tag == "image" and ("href" in names or "xlink:href" in names):
-            gif = self.deck.next()
-            new = [(n, gif) if n in ("href", "xlink:href") else (n, v) for n, v in new]
-        return new
+        if tag not in ("img", "source", "video", "image"):
+            return [(n, self.swap_style_urls(v) if n == "style" and v and "url(" in v else v) for n, v in attrs]
+        given = dict(attrs)
+        name = self.chosen.get(given.get("data-dog")) or random.choice(self.spares)
+        dog = f"{DOG_PREFIX}{name}.webp"
+        if tag == "source":
+            # The <img> beside it carries the dog.
+            return [(n, v) for n, v in attrs if n not in ("srcset", "sizes")]
+        if tag == "video":
+            return [(n, dog if n == "poster" else v) for n, v in attrs]
+        if tag == "image":
+            return [(n, dog if n in ("href", "xlink:href") else v) for n, v in attrs]
+        # Fill the container: a clip's own size differs from the original's.
+        # Lazy-load: a hundred animations at once chokes the browser.
+        drop = ("src", "srcset", "sizes", "width", "height", "loading", "decoding", "style", "data-dog")
+        fill = ((given.get("style") or "").rstrip("; ") + ";width:100%;height:100%;object-fit:cover").lstrip(";")
+        return [(n, v) for n, v in attrs if n not in drop] + [
+            ("src", dog), ("style", fill), ("loading", "lazy"), ("decoding", "async")]
 
     # -- parser callbacks -------------------------------------------------
     def handle_starttag(self, tag, attrs):
@@ -152,8 +118,7 @@ class Dogifier(HTMLParser):
         self.emit_tag(tag, self.dogify_attrs(tag, attrs), self_closing)
         if tag == "head":
             self.out(f'<base href="{SOURCE}">')
-            self.out(CREDIT)
-            self.out(self.runtime_js)
+            self.out(f'<script id="nytimes-dog-runtime">{self.runtime_js}</script>')
 
     def handle_endtag(self, tag):
         if tag == "style":
@@ -179,281 +144,31 @@ class Dogifier(HTMLParser):
         self.out(f"<?{data}>")
 
 
-DOGIFY_JS = r"""
-<script id="nytimes-dog-runtime">
-// Client-side port of the extension's content.js. The build-time swap covers
-// first paint, but nytimes.com's own scripts re-hydrate the DOM and restore
-// the original photos, so this watcher keeps the dogs in place.
-(() => {
-  const GIFS = __GIF_URLS__;
-  const ASHLEY = __ASHLEY_URLS__; // Brian's dog: always prominent near the top
-  let order = [];
-  const next = () => {
-    if (!order.length) {
-      order = [...GIFS];
-      for (let i = order.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [order[i], order[j]] = [order[j], order[i]];
-      }
-    }
-    return order.pop();
-  };
-  const assigned = new WeakMap();
-  const gifFor = el => {
-    if (!assigned.has(el)) assigned.set(el, next());
-    return assigned.get(el);
-  };
-  const paint = el => {
-    const url = gifFor(el);
-    if (el.localName === 'img') {
-      if (!el.src.endsWith(url)) el.src = url;
-      el.removeAttribute('srcset');
-      el.removeAttribute('sizes');
-      el.removeAttribute('width');
-      el.removeAttribute('height');
-      el.style.width = '100%';
-      el.style.height = '100%';
-      el.style.objectFit = 'cover';
-      el.loading = 'lazy';
-      el.decoding = 'async';
-    } else if (el.localName === 'source') {
-      if (el.srcset !== url) el.srcset = url;
-    } else if (el.localName === 'video') {
-      // A playing video ignores its poster; swap the element for the dog.
-      const img = document.createElement('img');
-      img.src = gifFor(el);
-      img.className = el.className;
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      img.style.cssText = el.style.cssText + ';width:100%;height:100%;object-fit:cover';
-      el.replaceWith(img);
-    }
-  };
-  const paintBg = el => {
-    const bg = el.style && el.style.backgroundImage;
-    if (bg && /url\(["']?[^"')]*\.(jpe?g|png|webp|avif)/i.test(bg) && !bg.includes('gifs/')) {
-      el.style.backgroundImage = bg.replace(/url\(["']?[^"')]*["']?\)/i, `url("${gifFor(el)}")`);
-    }
-  };
-  const scan = root => {
-    for (const el of root.querySelectorAll('img, source, video')) paint(el);
-    for (const el of root.querySelectorAll('[style]')) paintBg(el);
-    for (const el of root.querySelectorAll('*')) if (el.shadowRoot) scan(el.shadowRoot);
-  };
-  new MutationObserver(changes => {
-    for (const { type, target, addedNodes, attributeName } of changes) {
-      if (type === 'childList') {
-        for (const node of addedNodes) {
-          if (node.nodeType !== Node.ELEMENT_NODE) continue;
-          if (/^(img|source|video)$/.test(node.localName)) paint(node);
-          scan(node);
-        }
-      } else if (/^(img|source|video)$/.test(target.localName)) {
-        paint(target); // the page restored the original; put the dog back
-      } else if (attributeName === 'style') {
-        paintBg(target);
-      }
-    }
-  }).observe(document, {
-    childList: true, subtree: true, attributes: true,
-    attributeFilter: ['src', 'srcset', 'poster', 'style'],
-  });
-  const zap = () => {
-    // NYT's layout JS is partly CORS-broken on our origin, leaving the stock
-    // ticker and subscribe strip colliding with the masthead. Hide them.
-    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    let n;
-    while (n = w.nextNode()) {
-      if (/^(Nasdaq|S&P 500|Dow)$/.test((n.nodeValue || '').trim())) {
-        const item = n.parentElement.closest('[data-testid="item"]');
-        if (item) item.style.display = 'none';
-      }
-    }
-    for (const el of document.querySelectorAll('[data-testid="onsite-messaging-unit-barOne"]')) {
-      el.style.display = 'none';
-    }
-  };
-  zap();
-  setInterval(zap, 3000);
-  // Ashley (Brian's dog) always gets the largest image slot in the first
-  // viewport; the element keeps her gif across repaints via `assigned`.
-  let ashleyEl = null;
-  const putAshley = () => {
-    if (!ASHLEY.length) return;
-    if (ashleyEl && ashleyEl.isConnected && (ashleyEl.src || '').includes('ashley')) return;
-    const imgs = [...document.querySelectorAll('img')]
-      .filter(i => i.getBoundingClientRect().top < innerHeight && i.getBoundingClientRect().width > 250)
-      .sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width);
-    if (!imgs.length) return;
-    ashleyEl = imgs[0];
-    assigned.set(ashleyEl, ASHLEY[Math.floor(Math.random() * ASHLEY.length)]);
-    paint(ashleyEl);
-  };
-  setInterval(putAshley, 2000);
-  putAshley();
-  // The floating mini-nav's show/hide scroll listener is CORS-broken on our
-  // origin; reimplement it. NYT parks it offscreen via transform+visibility
-  // until the masthead is scrolled past. Look it up lazily: this script runs
-  // in <head>, long before the nav exists in the DOM.
-  let miniNavEls = null;
-  const fixNav = () => {
-    if (!miniNavEls) {
-      const nav = document.querySelector('[class*=floatingMiniNavContainer]');
-      const cover = document.querySelector('[class*=floatingMiniNavCover]');
-      if (!nav) return;
-      miniNavEls = [nav, cover].filter(Boolean);
-    }
-    const stuck = window.scrollY > 400;
-    for (const el of miniNavEls) {
-      el.style.transform = stuck ? 'none' : '';
-      el.style.visibility = stuck ? 'visible' : '';
-    }
-  };
-  addEventListener('scroll', fixNav, { passive: true });
-  setInterval(fixNav, 1000);
-  scan(document);
-  setInterval(() => scan(document), 2000); // belt and braces
-})();
-</script>
-"""
-
-WIDGETS_JS = r"""
-<script id="nytimes-dog-widgets">
-// Dog-themed replacements for NYT widgets that can't run on our origin:
-// weather cards -> Dog Forecast, "Watch Today's Videos" -> "Watch Today's
-// Dogs", "Well" -> Pet Ashley. Self-contained; no external requests.
-(() => {
-  const GIFS = __GIF_URLS__;
-  const ASHLEY = __ASHLEY_URLS__;
-  const rand = arr => arr[Math.floor(Math.random() * arr.length)];
-  const FONT = "-apple-system, Helvetica, Arial, sans-serif";
-
-  const el = (tag, style, text) => {
-    const e = document.createElement(tag);
-    if (style) e.style.cssText = style;
-    if (text != null) e.textContent = text;
-    return e;
-  };
-  const gifImg = (style) => {
-    const i = el('img', 'width:100%;height:100%;object-fit:cover;display:block;' + (style || ''));
-    i.src = rand(GIFS);
-    return i;
-  };
-
-  const main = () => {
-  // 1. Weather loading skeletons -> Dog Forecast cards
-  const FORECASTS = [
-    ['Sunny', '100% chance of fetch'],
-    ['Cloudy', 'ideal nap conditions'],
-    ['Rain', 'puddle zoomies likely'],
-    ['Clear', 'prime squirrel visibility'],
-    ['Breezy', 'ears fully deployed'],
-    ['Snow', 'maximum snoot prints'],
-    ['Hot', 'sploot warning in effect'],
-  ];
-  document.querySelectorAll('.g-weather-card-loading-content').forEach(sk => {
-    const card = sk.closest('[class*=weather]') || sk.parentElement;
-    const [cond, sub] = rand(FORECASTS);
-    const wrap = el('div', 'position:relative;width:100%;height:100%;min-height:120px;overflow:hidden;border-radius:4px;cursor:pointer');
-    const img = gifImg('position:absolute;inset:0');
-    const label = el('div', 'position:absolute;left:0;right:0;bottom:0;padding:4px 8px;background:rgba(0,0,0,.65);color:#fff;font:12px/1.3 ' + FONT, cond + ' \u2014 ' + sub);
-    wrap.append(img, label);
-    wrap.title = 'Dog Forecast';
-    wrap.onclick = () => { img.src = rand(GIFS); const [c2, s2] = rand(FORECASTS); label.textContent = c2 + ' \u2014 ' + s2; };
-    sk.replaceWith(wrap);
-  });
-
-  // 2. "Watch Today's Videos" -> "Watch Today's Dogs" gif strip
-  for (const h of document.querySelectorAll('h2, h3')) {
-    if (h.dataset.dogified) break;
-    if (!/^Watch Today[\u2019']s Videos$/.test((h.textContent || '').trim())) continue;
-    h.dataset.dogified = '1';
-    h.textContent = 'Watch Today\u2019s Dogs';
-    const sec = h.closest('section') || h.parentElement;
-    const strip = el('div', 'display:flex;gap:12px;margin:12px 0;');
-    for (let i = 0; i < 3; i++) {
-      const tile = el('div', 'position:relative;flex:1;aspect-ratio:16/9;background:#000;cursor:pointer;overflow:hidden');
-      const img = gifImg('');
-      const play = el('div', 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:42px;text-shadow:0 1px 4px rgba(0,0,0,.6);pointer-events:none', '\u25B6');
-      tile.append(img, play);
-      tile.title = 'More dogs';
-      tile.onclick = () => { img.src = rand(GIFS); };
-      strip.append(tile);
-    }
-    h.after(strip);
-    break;
+SLOTS_JS = """() => {
+  %s
+  // All the text NYT links to a story with: headline, summary, kicker.
+  const words = {};
+  for (const a of document.querySelectorAll('a[href]')) {
+    const path = storyPath(a), text = (a.innerText || '').replace(/\\s+/g, ' ').trim();
+    if (path && text.length > 12 && !(words[path] || []).includes(text)) (words[path] = words[path] || []).push(text);
   }
-
-  // 3. "Well" section -> "Woof" pet-Ashley widget
-  for (const h of document.querySelectorAll('h2, h3')) {
-    if (h.dataset.dogified) continue;
-    if ((h.textContent || '').trim() !== 'Well') continue;
-    h.dataset.dogified = '1';
-    const sec = h.closest('section') || h.parentElement;
-    // hide the empty card row that follows
-    let sib = h.parentElement;
-    const box = el('div', 'display:flex;gap:16px;align-items:center;margin:12px 0;padding:12px;border:1px solid #ddd;border-radius:6px;font:14px/1.4 ' + FONT);
-    const imgWrap = el('div', 'width:220px;height:150px;flex:none;cursor:pointer;overflow:hidden;border-radius:4px');
-    const img = el('img', 'width:100%;height:100%;object-fit:cover;display:block');
-    img.src = rand(ASHLEY.length ? ASHLEY : GIFS);
-    imgWrap.append(img);
-    let pets = 0;
-    const counter = el('div', 'font-weight:bold;font-size:16px');
-    const update = () => { counter.textContent = 'Ashley has received ' + pets + ' pet' + (pets === 1 ? '' : 's') + '.'; };
-    update();
-    const hint = el('div', 'color:#666;margin-top:4px', 'Click Ashley to pet her.');
-    imgWrap.onclick = () => { pets++; update(); if (pets % 3 === 0 && ASHLEY.length) img.src = rand(ASHLEY); };
-    const right = el('div');
-    right.append(el('div', 'font-weight:bold;font-size:15px;margin-bottom:4px', 'Pet Ashley'), counter, hint);
-    box.append(imgWrap, right);
-    h.after(box);
-    // remove the empty bordered boxes in this section
-    sec.querySelectorAll('div, li').forEach(d => {
-      const r = d.getBoundingClientRect();
-      if (d !== box && r.width > 100 && r.height > 100 && !(d.innerText || '').trim() && !d.querySelector('img, video, canvas, svg, iframe')) d.remove();
-    });
-    break;
+  // NYT's scripts nest links inside links. Saved HTML cannot hold that: the
+  // parser splits them and the card's contents fall out of view. The inner
+  // links are enough, so turn each outer one into a plain box.
+  for (const a of [...document.querySelectorAll('a')].reverse()) {
+    if (!a.querySelector('a')) continue;
+    const box = document.createElement('div');
+    for (const { name, value } of a.attributes) if (name !== 'href') box.setAttribute(name, value);
+    box.append(...a.childNodes);
+    a.replaceWith(box);
   }
-
-  // 4. Any remaining big empty gray media boxes -> dog gif
-  const fillEmpties = () => {
-    document.querySelectorAll('div, figure').forEach(d => {
-      const r = d.getBoundingClientRect();
-      if (r.width < 150 || r.height < 100 || d.dataset.dogfilled) return;
-      const bg = getComputedStyle(d).backgroundColor;
-      const grayish = /rgba?\((\d+), \2, \2/.test(bg) || bg === 'rgb(235, 235, 235)' || bg === 'rgb(242, 242, 242)';
-      if (!grayish || (d.innerText || '').trim() || d.querySelector('img, video, canvas, svg, iframe')) return;
-      d.dataset.dogfilled = '1';
-      d.append(gifImg('position:absolute;inset:0'));
-      if (getComputedStyle(d).position === 'static') d.style.position = 'relative';
-    });
-  };
-  setTimeout(fillEmpties, 3000);
-  setTimeout(fillEmpties, 8000);
-  };
-  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', main);
-  else main();
-  // NYT mounts widgets lazily; keep trying for a while.
-  let tries = 0;
-  const t = setInterval(() => { main(); if (++tries > 10) clearInterval(t); }, 2000);
-})();
-</script>
-"""
-
-
-CREDIT = """
-<div id="nytimes-dog-credit" style="position:fixed;top:6px;left:8px;z-index:2147483647;font-size:16px;line-height:1;opacity:.65;cursor:help">&#10067;<span style="display:none;position:absolute;top:20px;left:0;width:230px;background:#111;color:#fff;font:12px/1.5 -apple-system,Helvetica,Arial,sans-serif;padding:6px 9px;border-radius:4px;white-space:normal">parody site by <a href="https://brian.abelson.live" style="color:#ffd479">brian abelson</a>, creator of nytimes.cat</span></div>
-<style>#nytimes-dog-credit:hover{opacity:1 !important}#nytimes-dog-credit:hover span{display:block !important}</style>
-"""
-
-
-def fetch_urllib():
-    req = urllib.request.Request(SOURCE, headers={"User-Agent": USER_AGENT})
-    opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler({"http": PROXY_URL, "https": PROXY_URL})
-    ) if PROXY_URL else urllib.request.build_opener()
-    with opener.open(req, timeout=60) as resp:
-        return resp.read().decode(resp.headers.get_content_charset() or "utf-8", "replace")
+  return [...document.querySelectorAll('img, video')].filter(el => el.getAttribute('width') !== '1').map((el, i) => {
+    el.setAttribute('data-dog', i);
+    const r = el.getBoundingClientRect(), story = storyOf(el);
+    return { story, text: (words[story] || []).join('. ').slice(0, 400),
+             top: r.top + scrollY, left: r.left, width: r.width, height: r.height };
+  });
+}"""
 
 
 def fetch_playwright(user_agent):
@@ -563,6 +278,7 @@ def fetch_playwright(user_agent):
               }
               return parts.join('\\n');
             }""")
+            slots = page.evaluate(SLOTS_JS % (ROOT / "mirror" / "story.js").read_text())
             content = page.content()
             if baked_css:
                 baked = '<style id="nytimes-dog-baked-css">\n' + baked_css.replace("</style>", "<\\/style>") + "\n</style>"
@@ -571,14 +287,10 @@ def fetch_playwright(user_agent):
         browser.close()
     if "captcha-delivery" in content or "Please enable JS" in content:
         raise RuntimeError("DataDome challenge was not solved")
-    return content
+    return {"html": content, "slots": slots}
 
 
 def fetch():
-    try:
-        return fetch_urllib()
-    except Exception as exc:
-        print(f"Plain fetch failed ({exc}); retrying with Chromium")
     agents = random.sample(USER_AGENTS, len(USER_AGENTS))
     for attempt, agent in enumerate(agents, 1):
         try:
@@ -648,41 +360,115 @@ def mirror_fonts(page_out):
     return page_out
 
 
+def load_dogs():
+    """Tagged clips from dogs/, plus any GIF newly added to gifs/list.json that
+    has not been through tools/corpus.py yet: another process adds those, and
+    they should show up without waiting for a tagging run."""
+    tags = json.loads((DOGS / "tags.json").read_text())
+    files = {name: DOGS / f"{name}.webp" for name in tags}
+    fresh = ROOT / ".cache" / "fresh"
+    fresh.mkdir(parents=True, exist_ok=True)
+    for gif in json.loads((ROOT / "gifs" / "list.json").read_text()):
+        name = Path(gif).stem
+        if name in tags or not (ROOT / "gifs" / gif).exists():
+            continue
+        clip = fresh / f"{name}.webp"
+        if not clip.exists():
+            part = clip.with_suffix(".part.webp")
+            done = subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-nostdin", "-i", str(ROOT / "gifs" / gif), "-vf",
+                 "fps=10,scale='min(400,iw)':-2", "-c:v", "libwebp_anim", "-q:v", "45", "-loop", "0", str(part)])
+            if done.returncode:
+                continue
+            part.rename(clip)
+        words = re.sub(r"[-_\d]+", " ", name).strip()
+        tags[name] = {"caption": f"A dog: {words}", "keywords": [words], "themes": [words], "quality": 3}
+        files[name] = clip
+    return tags, files
+
+
+ONE_DOG = re.compile(r"An? (?!(?:pair|group|pack|team|litter)\b)(?!.*\b(?:dogs|puppies|another|second dog|two|three)\b)", re.I)
+NOISE = re.compile(
+    r"\b\d+ MIN READ\b|\b\d+[mh] ago\b|\bfor The New York Times\b|[^.]*\bGetty Images\b|\bNYT Wirecutter\b|\s\d{2,4}$", re.I)
+
+
+def choose(slots, tags, ashley):
+    """Pick a clip for every picture. Returns {slot number: clip} and, for the
+    page's own script, {story path: [clips]} and Ashley's clips, best first."""
+    page_area = max((s["width"] * s["height"] for s in slots), default=1) or 1
+    for s in slots:
+        # Hidden menu pictures and tiny avatars do not need a good match.
+        s["text"] = "" if s["width"] < 40 else re.sub(r"[.\s]{2,}", ". ", NOISE.sub(" ", s["text"])).strip(" .")
+        # Bigger and higher pictures get first pick of the good matches.
+        s["weight"] = 1 + 1.5 * (s["width"] * s["height"]) / page_area + (0.5 if s["top"] < 1500 else 0)
+    picked = match.assign(slots, tags, reserved=ashley)
+
+    lead = max((i for i, s in enumerate(slots) if s["top"] < 850 and 0 <= s["left"] < 1440 and s["width"] > 200),
+               key=lambda i: slots[i]["width"] * slots[i]["height"], default=None)
+    if lead is not None and ashley:
+        if slots[lead]["text"]:
+            names, fit = match.score([s["text"] for s in slots if s["text"]] or [""], {n: tags[n] for n in ashley})
+            row = [i for i, s in enumerate(slots) if s["text"]].index(lead)
+            ashley = [names[c] for c in fit[row].argsort()[::-1]]
+        picked[lead] = ashley[0]
+
+    stories = {}
+    for s, name in zip(slots, picked):
+        if name and s["story"] and name not in ashley:
+            stories.setdefault(s["story"], []).append(name)
+    unused = [n for n in tags if n not in set(filter(None, picked)) and n not in ashley]
+    random.shuffle(unused)
+    chosen = {str(i): name or (unused.pop() if unused else random.choice(list(tags))) for i, name in enumerate(picked)}
+    return chosen, stories, ashley
+
+
 def main():
-    # Another process keeps adding GIFs to this repo; take the union of
-    # list.json and whatever .gif files are actually present.
-    listed = json.loads((ROOT / "gifs" / "list.json").read_text())
-    on_disk = [p.name for p in (ROOT / "gifs").glob("*.gif")]
-    gifs = list(dict.fromkeys([*listed, *on_disk]))
-    page = fetch()
+    capture = Path(sys.argv[2]) if sys.argv[1:2] == ["--capture"] else None
+    if capture and capture.exists():
+        page = json.loads(capture.read_text())
+    else:
+        page = fetch()
+        if capture:
+            capture.write_text(json.dumps(page))
 
-    ashley = []
-    ashley_file = ROOT / "gifs" / "ashley.txt"
-    if ashley_file.exists():
-        ashley = [l.strip() for l in ashley_file.read_text().splitlines() if l.strip()]
+    tags, files = load_dogs()
+    ashley = [Path(line.strip()).stem for line in (ROOT / "gifs" / "ashley.txt").read_text().splitlines() if line.strip()]
+    ashley = [n for n in ashley if n in tags]
+    slots = page["slots"]
+    if len(slots) < 40:
+        raise SystemExit(f"Only {len(slots)} pictures captured; keeping the published page")
+    chosen, stories, ashley = choose(slots, tags, ashley)
 
-    gif_urls = json.dumps([GIF_PREFIX + g for g in gifs])
-    ashley_urls = json.dumps([GIF_PREFIX + g for g in ashley])
-    runtime_js = DOGIFY_JS.replace("__GIF_URLS__", gif_urls).replace("__ASHLEY_URLS__", ashley_urls)
-    runtime_js += WIDGETS_JS.replace("__GIF_URLS__", gif_urls).replace("__ASHLEY_URLS__", ashley_urls)
+    closeups = [n for n, t in tags.items() if t.get("prominence") == 3 and t["quality"] >= 4]
+    runtime = (ROOT / "mirror" / "runtime.js").read_text()
+    for key, value in {
+        "__STORY_JS__": (ROOT / "mirror" / "story.js").read_text(),
+        "__BASE__;": json.dumps(DOG_PREFIX) + ";",
+        "__DOGS__;": json.dumps(sorted(tags)) + ";",
+        "__MATCH__;": json.dumps(stories) + ";",
+        "__ASHLEY__;": json.dumps(ashley) + ";",
+        "__CLOSEUPS__;": json.dumps(closeups) + ";",
+        "__SOLO__;": json.dumps([n for n in closeups if ONE_DOG.match(tags[n]["caption"])]) + ";",
+    }.items():
+        runtime = runtime.replace(key, value)
 
-    deck = GifDeck(gifs, ashley)
-    dogifier = Dogifier(deck, runtime_js)
-    dogifier.result = []
-    dogifier.feed(page)
+    dogifier = Dogifier(chosen, [n for n in tags if n not in ashley], runtime)
+    dogifier.feed(page["html"])
     dogifier.close()
 
     if OUT.exists():
         shutil.rmtree(OUT)
-    OUT.mkdir()
-    shutil.copytree(ROOT / "gifs", OUT / "gifs")
+    (OUT / "dogs").mkdir(parents=True)
+    for path in files.values():
+        shutil.copy2(path, OUT / "dogs" / path.name)
+    for credits in ("dogs", "gifs"):
+        shutil.copy2(ROOT / credits / "CREDITS.md", OUT / "dogs" / f"CREDITS-{credits}.md")
 
-    page_out = "".join(dogifier.result)
-    page_out = mirror_fonts(page_out)
-    (OUT / "index.html").write_text(page_out)
+    (OUT / "index.html").write_text(mirror_fonts("".join(dogifier.result)))
     (OUT / "CNAME").write_text("nytimes.dog\n")
     (OUT / ".nojekyll").touch()
-    print(f"Swapped {deck.dealt} pictures for {len(gifs)} dogs. Site written to {OUT}")
+    matched = sum(1 for s in slots if s["text"])
+    print(f"{len(slots)} pictures, {matched} matched to a headline, from {len(tags)} dogs")
 
 
 if __name__ == "__main__":

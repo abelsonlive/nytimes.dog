@@ -1,5 +1,5 @@
 site/
-.venv/
+.venv
 .venv-old/
 .browsers/
 .gh-pages/
