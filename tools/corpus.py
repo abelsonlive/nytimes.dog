@@ -159,6 +159,9 @@ def find():
                     if not info.get("url") or info.get("width", 0) < 300 or info.get("duration", 0) < 1.5:
                         continue
                     meta = info.get("extmetadata", {})
+                    # Nobody at Commons has confirmed the licence of these yet.
+                    if "License review needed" in meta.get("Categories", {}).get("value", ""):
+                        continue
                     found[page["title"]] = {
                         "src": pick_source(info),
                         "duration": info["duration"],
@@ -359,6 +362,8 @@ def describe(jpg):
 
 
 CURATED = set(load(GIFS / "list.json", []))
+# Includes clips taken out by hand: TV and studio footage, unconfirmed licences.
+REFUSED = set(load(DOGS / "refused.json", []))
 
 
 MILITARY = re.compile(
@@ -371,6 +376,8 @@ UNSUITABLE = re.compile(r"^dog$|attack|hung-to-death|husky-kills|hermann-g|the-a
 
 
 def approved(name, tags):
+    if name in REFUSED:
+        return False
     if MILITARY.search(name) or MILITARY.search(tags["caption"]) or UNSUITABLE.search(name):
         return False
     # gifs/list.json was picked by hand, and that outranks the model.

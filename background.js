@@ -92,7 +92,7 @@ async function addDogs() {
   if (!dogs) {
     const set = (await listSets()).find(({ name }) => name === 'Dogs');
     dogs = set
-      ? { setId: set.id, added: names.slice(0, 25) } // version 1.0.0 came with the first 25
+      ? { setId: set.id, added: names.slice(0, 22) } // version 1.0.0 came with the first 22
       : { setId: await addSet('Dogs'), added: [] };
     if (!set) await chrome.storage.local.set({ sites: { 'www.nytimes.com': dogs.setId } });
   }
