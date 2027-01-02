@@ -326,18 +326,30 @@ def fetch_playwright(user_agent):
               window.scrollTo(0, 0);
             }""")
             page.wait_for_timeout(6_000)
-            # Late sections inject their <style> chunks only after settling;
-            # wait for the inline-style payload to stop growing.
-            prev = -1
-            for _ in range(20):
-                size = page.evaluate(
-                    "[...document.querySelectorAll('style')].reduce((a, s) => a + s.textContent.length, 0)"
-                )
-                if size == prev:
-                    break
-                prev = size
-                page.wait_for_timeout(2_000)
-            print(f"Inline style payload settled at {prev} chars")
+            # Deep-section style injection is racy: nudge scroll and poll until
+            # the rules for the deepest well-section actually exist in the
+            # CSSOM (deploy-agnostic marker: the section's own class hash).
+            rounds = page.evaluate("""async () => {
+              const hasRules = () => {
+                const el = document.querySelector('[data-testid=well-section] h3, [data-testid=well-section] h2');
+                if (!el) return true;
+                const cls = (el.className || '').split(' ')[0];
+                if (!cls) return true;
+                for (const s of document.styleSheets) {
+                  try { if ([...s.cssRules].some(r => r.cssText.includes(cls))) return true; } catch (e) {}
+                }
+                return false;
+              };
+              for (let i = 0; i < 12; i++) {
+                if (hasRules()) return i;
+                window.scrollTo(0, document.body.scrollHeight);
+                await new Promise(r => setTimeout(r, 1500));
+                window.scrollTo(0, 0);
+                await new Promise(r => setTimeout(r, 1500));
+              }
+              return -1;
+            }""")
+            print(f"Deep-section styles present after nudge round: {rounds}")
             # Bake every stylesheet into the captured HTML: styles applied via
             # JS (adoptedStyleSheets, CSSOM insertRule) never serialize into
             # page.content(), which leaves below-fold sections unstyled on the
