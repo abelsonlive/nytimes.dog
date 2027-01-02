@@ -392,35 +392,74 @@ NOISE = re.compile(
     r"\b\d+ MIN READ\b|\b\d+[mh] ago\b|\bfor The New York Times\b|[^.]*\bGetty Images\b|\bNYT Wirecutter\b|\s\d{2,4}$", re.I)
 
 
+CORPUS_CACHE = Path(os.environ.get("CORPUS_CACHE", ROOT / ".cache" / "corpus"))
+
+
+def ashley_names():
+    path = ROOT / "gifs" / "ashley.txt"
+    if not path.exists():
+        return []
+    return [Path(line.strip()).stem for line in path.read_text().splitlines() if line.strip()]
+
+
+def group_map(tags):
+    """clip -> source group. Cuts share a Commons file; fetched GIFs share a
+    CREDITS.md line; everything else is its own group."""
+    groups, gid = {}, 0
+    for line in (ROOT / "gifs" / "CREDITS.md").read_text().splitlines():
+        names = re.findall(r"`([^`]+)\.gif`", line)
+        for n in names:
+            groups[Path(n).stem] = f"cr:{gid}"
+        if names:
+            gid += 1
+    try:
+        cuts = json.loads((CORPUS_CACHE / "cuts.json").read_text())
+    except Exception:
+        cuts = {}
+    for title, item in cuts.items():
+        for c in item.get("clips", []):
+            groups.setdefault(c["name"], f"cut:{title}")
+    for n in tags:
+        groups.setdefault(n, n)
+    for n in ashley_names():
+        groups[n] = "ashley:" + n  # her clips are different videos
+    keys = {g: i for i, g in enumerate(sorted(set(groups.values())))}
+    return {n: keys[groups[n]] for n in tags}
+
+
 def choose(slots, tags, ashley):
-    """Pick a clip for every picture. Returns {slot number: clip} and, for the
-    page's own script, {story path: [clips]} and Ashley's clips, best first."""
+    """Pick a clip for every picture. Returns {slot number: clip}, for the
+    page's own script {story path: [clips]}, the ashley list, and the group map."""
     page_area = max((s["width"] * s["height"] for s in slots), default=1) or 1
     for s in slots:
         # Hidden menu pictures and tiny avatars do not need a good match.
         s["text"] = "" if s["width"] < 40 else re.sub(r"[.\s]{2,}", ". ", NOISE.sub(" ", s["text"])).strip(" .")
         # Bigger and higher pictures get first pick of the good matches.
         s["weight"] = 1 + 1.5 * (s["width"] * s["height"]) / page_area + (0.5 if s["top"] < 1500 else 0)
-    picked = match.assign(slots, tags, reserved=ashley)
+    groups = group_map(tags)
+    picked = match.assign(slots, tags, groups=groups)
 
-    lead = max((i for i, s in enumerate(slots) if s["top"] < 850 and 0 <= s["left"] < 1440 and s["width"] > 200),
-               key=lambda i: slots[i]["width"] * slots[i]["height"], default=None)
-    if lead is not None and ashley:
-        if slots[lead]["text"]:
-            names, fit = match.score([s["text"] for s in slots if s["text"]] or [""], {n: tags[n] for n in ashley})
-            row = [i for i, s in enumerate(slots) if s["text"]].index(lead)
-            ashley = [names[c] for c in fit[row].argsort()[::-1]]
-        picked[lead] = ashley[0]
+    # One Ashley on every page: matched like any clip, but if the solver left
+    # her out she takes the least-visible matched slot.
+    if ashley and not any(n in set(ashley) for n in picked if n):
+        names, fit = match.score([s["text"] for s in slots if s["text"]] or [""], {n: tags[n] for n in ashley})
+        best = names[fit.max(axis=0).argmax()]
+        low = min((i for i, n in enumerate(picked) if n), key=lambda i: slots[i]["weight"], default=None)
+        if low is not None:
+            picked[low] = best
 
     stories = {}
     for s, name in zip(slots, picked):
-        if name and s["story"] and name not in ashley:
+        if name and s["story"]:
             stories.setdefault(s["story"], []).append(name)
-    unused = [n for n in tags if n not in set(filter(None, picked)) and n not in ashley]
+    used = set(filter(None, picked))
+    used_groups = {groups[n] for n in used}
+    unused = [n for n in tags if n not in used and groups[n] not in used_groups]
     random.shuffle(unused)
-    chosen = {str(i): name or (unused.pop() if unused else random.choice(list(tags))) for i, name in enumerate(picked)}
-    return chosen, stories, ashley
-
+    backup = [n for n in tags if n not in used]  # groups exhausted; repeats are better than blanks
+    random.shuffle(backup)
+    chosen = {str(i): name or (unused.pop() if unused else backup.pop()) for i, name in enumerate(picked)}
+    return chosen, stories, ashley, groups
 
 def main():
     capture = Path(sys.argv[2]) if sys.argv[1:2] == ["--capture"] else None
@@ -437,7 +476,7 @@ def main():
     slots = page["slots"]
     if len(slots) < 40:
         raise SystemExit(f"Only {len(slots)} pictures captured; keeping the published page")
-    chosen, stories, ashley = choose(slots, tags, ashley)
+    chosen, stories, ashley, groups = choose(slots, tags, ashley)
 
     closeups = [n for n, t in tags.items() if t.get("prominence") == 3 and t["quality"] >= 4]
     runtime = (ROOT / "mirror" / "runtime.js").read_text()
@@ -447,12 +486,13 @@ def main():
         "__DOGS__;": json.dumps(sorted(tags)) + ";",
         "__MATCH__;": json.dumps(stories) + ";",
         "__ASHLEY__;": json.dumps(ashley) + ";",
+        "__GMAP__;": json.dumps(groups) + ";",
         "__CLOSEUPS__;": json.dumps(closeups) + ";",
         "__SOLO__;": json.dumps([n for n in closeups if ONE_DOG.match(tags[n]["caption"])]) + ";",
     }.items():
         runtime = runtime.replace(key, value)
 
-    dogifier = Dogifier(chosen, [n for n in tags if n not in ashley], runtime)
+    dogifier = Dogifier(chosen, [n for n in tags if n not in set(chosen.values())] or list(tags), runtime)
     dogifier.feed(page["html"])
     dogifier.close()
 

@@ -9,7 +9,8 @@
   const BASE = __BASE__;
   const DOGS = __DOGS__;      // every clip name
   const MATCH = __MATCH__;    // story path -> clips chosen for its headline
-  const ASHLEY = __ASHLEY__;  // Brian's dog, best fit for the lead story first
+  const ASHLEY = __ASHLEY__;  // Brian's dog; the build guarantees one is on the page
+  const GMAP = __GMAP__;      // clip -> source group; a group appears once per page
   const CLOSEUPS = __CLOSEUPS__; // sharp clips where the dog fills the frame
   const SOLO = __SOLO__;      // those with just one dog in them
 
@@ -22,20 +23,25 @@
     return list;
   };
   const planned = new Set([...Object.values(MATCH).flat(), ...ASHLEY]);
+  for (const name of [...planned]) { // a planned clip's whole group is spoken for
+    const g = GMAP[name];
+    if (g != null) for (const n in GMAP) if (GMAP[n] === g) planned.add(n);
+  }
   const spares = shuffle(DOGS.filter(n => !planned.has(n)));
-  const owner = new Map();        // clip -> the element showing it
+  const owner = new Map();        // source group -> the element showing it
   const assigned = new WeakMap(); // element -> its clip
   const url = name => BASE + name + '.webp';
   const nameIn = text => ((text || '').match(/\/dogs\/([^/"')]+)\.webp/) || [])[1];
+  const gid = name => (GMAP[name] != null ? GMAP[name] : name);
   const taken = (name, el) => {
-    const other = owner.get(name);
+    const other = owner.get(gid(name));
     return !!other && other !== el && other.isConnected;
   };
   const claim = (el, name) => {
     const old = assigned.get(el);
-    if (old && owner.get(old) === el) owner.delete(old);
+    if (old && owner.get(gid(old)) === el) owner.delete(gid(old));
     assigned.set(el, name);
-    owner.set(name, el);
+    owner.set(gid(name), el);
     return name;
   };
   let turn = 0;
@@ -113,26 +119,6 @@
     attributeFilter: ['src', 'srcset', 'poster', 'style'],
   });
 
-  // -- Ashley leads -------------------------------------------------------
-  // The biggest picture a reader sees on arrival is always Ashley. NYT may
-  // re-render that picture, so keep checking.
-  let lead = null;
-  const putAshley = () => {
-    if (!ASHLEY.length || scrollY > 50) return;
-    const isAshley = el => ASHLEY.includes(assigned.get(el));
-    const seen = [...document.querySelectorAll('img')].map(el => {
-      const r = el.getBoundingClientRect();
-      const x = r.left + r.width / 2, y = r.top + Math.min(r.height / 2, Math.max(0, innerHeight - r.top) / 2);
-      const visible = r.width > 200 && r.height > 120 && r.top < innerHeight * 0.85
-        && x > 0 && x < innerWidth && document.elementsFromPoint(x, y).includes(el);
-      return { el, area: visible ? r.width * r.height : 0 };
-    }).filter(s => s.area).sort((a, b) => b.area - a.area);
-    if (!seen.length || seen.slice(0, 2).some(s => isAshley(s.el))) return;
-    lead = seen[0].el;
-    claim(lead, ASHLEY.find(n => !taken(n, lead)) || ASHLEY[0]);
-    paint(lead);
-  };
-
   // -- page repairs -------------------------------------------------------
   const tidy = () => {
     // The stock ticker and subscribe strip lose their layout script here and
@@ -186,13 +172,26 @@
     'Clear, excellent squirrel visibility', 'Breezy, ears fully deployed', 'Snow, heavy snoot accumulation',
     'Hot, sploot warning in effect',
   ];
+  // NYT's weather module usually loads within seconds, into one of the
+  // strip's two copies; the other stays skeletons forever. Give it time, then
+  // put dog forecasts only where skeletons remain.
+  const pageLoadedAt = Date.now();
   const forecast = () => {
-    for (const blank of document.querySelectorAll('.g-weather-card-loading-content')) {
-      const label = make('span', `position:absolute;left:0;right:0;bottom:0;padding:5px 8px;background:rgba(0,0,0,.65);color:#fff;text-align:left;font:500 12px/1.3 ${SANS}`, pick(FORECASTS));
-      const img = dogImg();
-      const card = button('width:100%;height:125px', 'Dog forecast: show another', () => { swap(img); label.textContent = pick(FORECASTS); });
-      card.append(img, label);
-      blank.replaceWith(card);
+    for (const strip of document.querySelectorAll('.g-homepage-strip')) {
+      const real = strip.querySelector('.g-weather-card-risk, .g-weather-card-aqi, .g-weather-card-daily');
+      if (real) { // the real module won here; our cards, if any, must go
+        strip.querySelectorAll('[aria-label^="Dog forecast"]').forEach(c => c.remove());
+        continue;
+      }
+      if (Date.now() - pageLoadedAt < 15000) continue; // still may load
+      strip.querySelectorAll('.g-weather-card-loading-content').forEach((blank, i) => {
+        if (i > 0) { blank.remove(); return; } // one dog per strip is plenty
+        const label = make('span', `position:absolute;left:0;right:0;bottom:0;padding:5px 8px;background:rgba(0,0,0,.65);color:#fff;text-align:left;font:500 12px/1.3 ${SANS}`, pick(FORECASTS));
+        const img = dogImg();
+        const card = button('width:100%;height:125px', 'Dog forecast: show another', () => { swap(img); label.textContent = pick(FORECASTS); });
+        card.append(img, label);
+        blank.replaceWith(card);
+      });
     }
   };
 
@@ -202,7 +201,7 @@
     let label = h;
     while (label.firstElementChild) label = label.firstElementChild;
     label.textContent = 'Watch Today\u2019s Dogs';
-    const strip = make('div', 'display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:12px 0 20px;width:100%');
+    const strip = make('div', 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:16px;margin:12px 0 20px;width:100%');
     for (let i = 0; i < 4; i++) {
       const img = dogImg();
       const play = make('span', `position:absolute;left:10px;bottom:8px;color:#fff;font:600 13px ${SANS};text-shadow:0 1px 3px #000;pointer-events:none`, '\u25B6 Next dog');
@@ -227,7 +226,7 @@
   const petDog = () => {
     const h = heading('Well');
     if (!h || document.getElementById('nytimes-dog-pet')) return;
-    const box = make('div', `display:flex;gap:20px;align-items:center;margin:24px 0 8px;padding-top:16px;border-top:1px solid #dfdfdf;font:16px/1.4 ${SANS}`);
+    const box = make('div', `display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;box-sizing:border-box;max-width:100%;margin:24px 0 8px;padding-top:16px;border-top:1px solid #dfdfdf;font:16px/1.4 ${SANS}`);
     box.id = 'nytimes-dog-pet';
     const pets = {};
     const count = make('div', 'font-weight:700');
@@ -235,7 +234,7 @@
     const hint = make('div', 'color:#5a5a5a;margin-top:4px');
     const img = dogImg(nextSpare(null, spares.filter(n => SOLO.includes(n))));
     img.style.transition = 'transform .15s';
-    const pet = button('width:213px;height:213px;flex:none', '', () => {
+    const pet = button('width:213px;max-width:100%;aspect-ratio:1;flex:none', '', () => {
       const clip = nameIn(img.src);
       pets[clip] = (pets[clip] || 0) + 1;
       show();
@@ -251,7 +250,7 @@
     img.addEventListener('load', show);
     show();
     pet.append(img);
-    const words = make('div');
+    const words = make('div', 'flex:1 1 140px;min-width:0;overflow-wrap:anywhere');
     words.append(count, hint);
     box.append(pet, words);
     const row = titleRow(h);
@@ -281,22 +280,33 @@
 
   const credit = () => {
     if (document.getElementById('nytimes-dog-credit')) return;
+    const logo = document.querySelector('[data-testid="masthead-desktop-logo"]');
+    const svg = logo && logo.querySelector('svg');
+    if (!svg) return;
     const style = make('style', '', `
-      #nytimes-dog-credit { position: fixed; top: 8px; left: 8px; z-index: 2147483647; font: 12px/1.5 ${SANS}; }
-      #nytimes-dog-credit button { all: unset; cursor: help; padding: 2px 6px; font-weight: 700; font-size: 17px; line-height: 1; color: #d0021b; opacity: .75; }
-      #nytimes-dog-credit span { display: none; position: absolute; top: 100%; left: 0; width: 230px; padding: 8px 10px; background: #121212; color: #fff; }
+      #nytimes-dog-credit { position: absolute; z-index: 20; font: 12px/1.5 ${SANS}; }
+      #nytimes-dog-credit button { all: unset; cursor: help; font-size: 21px; line-height: 1; }
+      #nytimes-dog-credit span { display: none; position: absolute; top: 100%; right: 0; width: 230px; padding: 8px 10px; background: #121212; color: #fff; z-index: 2147483647; }
       #nytimes-dog-credit:hover span, #nytimes-dog-credit:focus-within span { display: block; }
       #nytimes-dog-credit a { color: #fff; text-decoration: underline; }`);
     const box = make('div');
     box.id = 'nytimes-dog-credit';
-    box.innerHTML = '<button type="button" aria-label="About this site">?</button><span>parody site by '
+    box.innerHTML = '<button type="button" aria-label="About this site">\u{1F415}</button><span>parody site by '
       + '<a href="https://brian.abelson.live">brian abelson</a>, creator of nytimes.cat</span>';
     document.head.append(style);
-    document.body.append(box);
+    logo.append(box);
+    logo.style.position = 'relative';
+    const place = () => {
+      const lr = logo.getBoundingClientRect(), sr = svg.getBoundingClientRect();
+      box.style.left = (sr.right - lr.left + 8) + 'px';
+      box.style.top = (sr.top - lr.top + sr.height / 2 - 13) + 'px';
+    };
+    place();
+    addEventListener('resize', place);
   };
 
   const keep = () => {
-    for (const job of [scan.bind(null, document), putAshley, tidy, stickNav, forecast, videos, petDog, fillBlanks, credit]) {
+    for (const job of [scan.bind(null, document), tidy, stickNav, forecast, videos, petDog, fillBlanks, credit]) {
       try { job(); } catch (e) { console.warn('nytimes.dog', e); }
     }
   };

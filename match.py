@@ -92,9 +92,9 @@ def score(headlines, tags):
     return names, fit
 
 
-def assign(slots, tags, reserved=()):
+def assign(slots, tags, reserved=(), groups=None):
     """slots: [{"text", "weight"}]. Returns one clip name per slot, or None
-    when a slot has no headline. No clip is used twice."""
+    when a slot has no headline. No clip or source group is used twice."""
     pool = {n: t for n, t in tags.items() if n not in reserved}
     wanted = [i for i, s in enumerate(slots) if s["text"]]
     chosen = [None] * len(slots)
@@ -105,6 +105,23 @@ def assign(slots, tags, reserved=()):
     row = {t: r for r, t in enumerate(texts)}
     weights = np.array([slots[i].get("weight", 1.0) for i in wanted])[:, None]
     matrix = fit[[row[slots[i]["text"]] for i in wanted]] * weights
+    if groups:
+        # One column per source group: the group's best clip for each slot.
+        gids = {}
+        for c, n in enumerate(names):
+            gids.setdefault(groups.get(n, n), []).append(c)
+        gnames = sorted(gids)
+        gmat = np.full((matrix.shape[0], len(gnames)), -1e9)
+        winner = {}
+        for g, gname in enumerate(gnames):
+            cols = gids[gname]
+            block = matrix[:, cols]
+            best = block.argmax(axis=1)
+            gmat[:, g] = block[np.arange(len(block)), best]
+            winner[g] = [cols[b] for b in best]
+        matrix = gmat
     for r, c in zip(*linear_sum_assignment(matrix, maximize=True)):
-        chosen[wanted[r]] = names[c]
+        chosen[wanted[r]] = winner[c][r] if groups else names[c]
+    if groups:
+        chosen = [names[x] if x is not None else None for x in chosen]
     return chosen
