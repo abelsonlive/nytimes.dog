@@ -427,6 +427,22 @@ def group_map(tags):
     return {n: keys[groups[n]] for n in tags}
 
 
+GAME_RULES = [
+    ("connections", re.compile(r"/games/connections|Group words that share a common thread")),
+    ("spelling-bee", re.compile(r"/games/spelling-bee|How many words can you make")),
+    ("wordle", re.compile(r"/games/wordle|Guess the 5-letter word")),
+    ("crossword", re.compile(r"/crosswords|crossword|wordplay", re.I)),
+]
+
+
+def game_for(slot):
+    text = slot["story"] + " " + slot["text"]
+    for game, rule in GAME_RULES:
+        if rule.search(text):
+            return game
+    return None
+
+
 def choose(slots, tags, ashley):
     """Pick a clip for every picture. Returns {slot number: clip}, for the
     page's own script {story path: [clips]}, the ashley list, and the group map."""
@@ -437,7 +453,31 @@ def choose(slots, tags, ashley):
         # Bigger and higher pictures get first pick of the good matches.
         s["weight"] = 1 + 1.5 * (s["width"] * s["height"]) / page_area + (0.5 if s["top"] < 1500 else 0)
     groups = group_map(tags)
-    picked = match.assign(slots, tags, groups=groups)
+
+    # Games slots draw from small hand-curated pools instead of the matcher,
+    # varying with every snapshot.
+    games = {}
+    games_path = ROOT / "games.json"
+    if games_path.exists():
+        games = json.loads(games_path.read_text())
+    picked = [None] * len(slots)
+    used, used_groups = set(), set()
+    for i, s in enumerate(slots):
+        game = games and game_for(s)
+        if not game:
+            continue
+        pool = [n for n in games.get(game, []) if n in tags and n not in used and groups[n] not in used_groups]
+        if pool:
+            picked[i] = random.choice(pool)
+            used.add(picked[i])
+            used_groups.add(groups[picked[i]])
+
+    left = [i for i, n in enumerate(picked) if n is None]
+    matched = match.assign([slots[i] for i in left],
+                           {n: t for n, t in tags.items() if n not in used and groups[n] not in used_groups},
+                           groups={n: g for n, g in groups.items() if n not in used})
+    for i, n in zip(left, matched):
+        picked[i] = n
 
     # One Ashley on every page: matched like any clip, but if the solver left
     # her out she takes the least-visible matched slot.
@@ -448,12 +488,16 @@ def choose(slots, tags, ashley):
         if low is not None:
             picked[low] = best
 
+    for i, name in enumerate(picked):
+        if name:
+            used.add(name)
+            used_groups.add(groups[name])
     stories = {}
     for s, name in zip(slots, picked):
         if name and s["story"]:
             stories.setdefault(s["story"], []).append(name)
-    used = set(filter(None, picked))
-    used_groups = {groups[n] for n in used}
+    used = set(filter(None, picked)) | used
+    used_groups |= {groups[n] for n in used}
     unused = [n for n in tags if n not in used and groups[n] not in used_groups]
     random.shuffle(unused)
     backup = [n for n in tags if n not in used]  # groups exhausted; repeats are better than blanks

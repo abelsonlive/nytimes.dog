@@ -4,7 +4,8 @@
 const storyPath = a => {
   let path;
   try { path = new URL(a.getAttribute('href'), 'https://www.nytimes.com/').pathname; } catch (e) { return ''; }
-  // Section fronts and help pages are not stories; story paths are long.
+  // Game pages are short but count as stories; section fronts do not.
+  if (/^\/(games|crosswords)\//.test(path)) return path;
   return path.length > 24 && !/^\/(section|by|topic|newsletters|spotlight|subscription)\//.test(path) ? path : '';
 };
 const storyOf = el => {
