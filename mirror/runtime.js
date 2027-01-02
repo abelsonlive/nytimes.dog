@@ -181,27 +181,42 @@
     'Clear, excellent squirrel visibility', 'Breezy, ears fully deployed', 'Snow, heavy snoot accumulation',
     'Hot, sploot warning in effect',
   ];
-  // NYT's weather module usually loads within seconds, into one of the
-  // strip's two copies; the other stays skeletons forever. Give it time, then
-  // put dog forecasts only where skeletons remain.
+  // NYT's weather module calls a cross-origin API that nytimes.dog cannot
+  // reach, so the strip never loads. Give it a few seconds, then replace the
+  // half-mounted strip with Dog Weather.
   const pageLoadedAt = Date.now();
+  const WEATHER_CARDS = [
+    ['Excessive Zoomies Risk', ['High', 'Some', 'Low']],
+    ['Squirrel Activity Index', ['82', '80', '79']],
+    ['Snoot Accumulation', ['Heavy', 'Moderate', 'Light']],
+  ];
   const forecast = () => {
-    for (const strip of document.querySelectorAll('.g-homepage-strip')) {
-      const real = strip.querySelector('.g-weather-card-risk, .g-weather-card-aqi, .g-weather-card-daily');
-      if (real) { // the real module won here; our cards, if any, must go
-        strip.querySelectorAll('[aria-label^="Dog forecast"]').forEach(c => c.remove());
-        continue;
+    const strips = [...document.querySelectorAll('.g-homepage-strip')];
+    strips.forEach((strip, idx) => {
+      if (strip.querySelector('.g-weather-card-risk, .g-weather-card-aqi, .g-weather-card-daily')) {
+        strip.querySelectorAll('#nytimes-dog-weather').forEach(c => c.remove());
+        return; // the real module won
       }
-      if (Date.now() - pageLoadedAt < 15000) continue; // still may load
-      strip.querySelectorAll('.g-weather-card-loading-content').forEach((blank, i) => {
-        if (i > 0) { blank.remove(); return; } // one dog per strip is plenty
-        const label = make('span', `position:absolute;left:0;right:0;bottom:0;padding:5px 8px;background:rgba(0,0,0,.65);color:#fff;text-align:left;font:500 12px/1.3 ${SANS}`, pick(FORECASTS));
+      if (Date.now() - pageLoadedAt < 8000) return;
+      if (idx > 0) { strip.style.display = 'none'; return; } // duplicate mount
+      if (strip.querySelector('#nytimes-dog-weather')) return;
+      const inner = strip.querySelector('.g-infoboxes_inner') || strip;
+      for (const c of inner.children) c.style.display = 'none';
+      const box = make('div', 'display:grid;grid-template-columns:repeat(3,1fr);gap:24px;padding:10px 0');
+      box.id = 'nytimes-dog-weather';
+      for (const [title, values] of WEATHER_CARDS) {
+        const card = make('div', `font:13px/1.4 ${SANS}`);
+        card.append(make('div', 'font-weight:700;margin-bottom:6px', title + ' \u203A'));
         const img = dogImg();
-        const card = button('width:100%;height:125px', 'Dog forecast: show another', () => { swap(img); label.textContent = pick(FORECASTS); });
-        card.append(img, label);
-        blank.replaceWith(card);
-      });
-    }
+        const caption = make('div', `position:absolute;left:0;right:0;bottom:0;padding:4px 7px;background:rgba(0,0,0,.65);color:#fff;text-align:left;font:500 11px/1.3 ${SANS}`,
+          values[Math.floor(Math.random() * values.length)] + ' \u2014 ' + pick(FORECASTS));
+        const btn = button('width:100%;height:110px', title + ': show another', () => { swap(img); });
+        btn.append(img, caption);
+        card.append(btn);
+        box.append(card);
+      }
+      inner.append(box);
+    });
   };
 
   const videos = () => {
