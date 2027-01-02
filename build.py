@@ -381,9 +381,43 @@ FONT_URL = re.compile(
 )
 
 
+def resolve_doh(host):
+    # Ad-blocking DNS servers null-route some NYT CDN hosts (a1.nyt.com ->
+    # 0.0.0.0); resolve through DNS-over-HTTPS instead.
+    import subprocess
+
+    try:
+        with urllib.request.urlopen(
+            f"https://dns.google/resolve?name={host}&type=A", timeout=10
+        ) as resp:
+            answers = json.load(resp).get("Answer", [])
+        for a in answers:
+            if a.get("type") == 1:
+                return a["data"]
+    except Exception:
+        pass
+    return None
+
+
+_DOH_CACHE = {}
+
+
+def download(url, dest, extra_hosts=("a1.nyt.com",)):
+    import subprocess
+
+    cmd = ["curl", "-sfL", "--max-time", "30", "-A", USER_AGENT]
+    for host in {url.split("/")[2], *extra_hosts}:
+        if host not in _DOH_CACHE:
+            _DOH_CACHE[host] = resolve_doh(host)
+        if _DOH_CACHE[host]:
+            cmd += ["--resolve", f"{host}:443:{_DOH_CACHE[host]}"]
+    cmd += ["-o", str(dest), url]
+    return subprocess.run(cmd, capture_output=True).returncode == 0
+
+
 def mirror_fonts(page_out):
     """Fonts require CORS at view time and NYT doesn't send it, so every
-    font url in the captured CSS 302s into the void. Download each font into
+    font url in the captured CSS fails cross-origin. Download each font into
     site/fonts/ and rewrite the url to our own origin."""
     fonts_dir = OUT / "fonts"
     count = 0
@@ -392,13 +426,9 @@ def mirror_fonts(page_out):
         name = url.rsplit("/", 1)[-1]
         dest = fonts_dir / name
         if not dest.exists():
-            try:
-                fonts_dir.mkdir(exist_ok=True)
-                req = urllib.request.Request(full, headers={"User-Agent": USER_AGENT})
-                with urllib.request.urlopen(req, timeout=30) as resp:
-                    dest.write_bytes(resp.read())
-            except Exception as exc:
-                print(f"Font fetch failed ({full}): {exc}")
+            fonts_dir.mkdir(exist_ok=True)
+            if not download(full, dest):
+                print(f"Font fetch failed ({full})")
                 continue
         page_out = page_out.replace(url, SITE_BASE + "fonts/" + name)
         count += 1
