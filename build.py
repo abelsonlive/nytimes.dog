@@ -317,6 +317,119 @@ DOGIFY_JS = r"""
 </script>
 """
 
+WIDGETS_JS = r"""
+<script id="nytimes-dog-widgets">
+// Dog-themed replacements for NYT widgets that can't run on our origin:
+// weather cards -> Dog Forecast, "Watch Today's Videos" -> "Watch Today's
+// Dogs", "Well" -> Pet Ashley. Self-contained; no external requests.
+(() => {
+  const GIFS = __GIF_URLS__;
+  const ASHLEY = __ASHLEY_URLS__;
+  const rand = arr => arr[Math.floor(Math.random() * arr.length)];
+  const FONT = "-apple-system, Helvetica, Arial, sans-serif";
+
+  const el = (tag, style, text) => {
+    const e = document.createElement(tag);
+    if (style) e.style.cssText = style;
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  const gifImg = (style) => {
+    const i = el('img', 'width:100%;height:100%;object-fit:cover;display:block;' + (style || ''));
+    i.src = rand(GIFS);
+    return i;
+  };
+
+  // 1. Weather loading skeletons -> Dog Forecast cards
+  const FORECASTS = [
+    ['Sunny', '100% chance of fetch'],
+    ['Cloudy', 'ideal nap conditions'],
+    ['Rain', 'puddle zoomies likely'],
+    ['Clear', 'prime squirrel visibility'],
+    ['Breezy', 'ears fully deployed'],
+    ['Snow', 'maximum snoot prints'],
+    ['Hot', 'sploot warning in effect'],
+  ];
+  document.querySelectorAll('.g-weather-card-loading-content').forEach(sk => {
+    const card = sk.closest('[class*=weather]') || sk.parentElement;
+    const [cond, sub] = rand(FORECASTS);
+    const wrap = el('div', 'position:relative;width:100%;height:100%;min-height:120px;overflow:hidden;border-radius:4px;cursor:pointer');
+    const img = gifImg('position:absolute;inset:0');
+    const label = el('div', 'position:absolute;left:0;right:0;bottom:0;padding:4px 8px;background:rgba(0,0,0,.65);color:#fff;font:12px/1.3 ' + FONT, cond + ' \u2014 ' + sub);
+    wrap.append(img, label);
+    wrap.title = 'Dog Forecast';
+    wrap.onclick = () => { img.src = rand(GIFS); const [c2, s2] = rand(FORECASTS); label.textContent = c2 + ' \u2014 ' + s2; };
+    sk.replaceWith(wrap);
+  });
+
+  // 2. "Watch Today's Videos" -> "Watch Today's Dogs" gif strip
+  for (const h of document.querySelectorAll('h2, h3')) {
+    if ((h.textContent || '').trim() !== "Watch Today's Videos") continue;
+    h.textContent = "Watch Today's Dogs";
+    const sec = h.closest('section') || h.parentElement;
+    const strip = el('div', 'display:flex;gap:12px;margin:12px 0;');
+    for (let i = 0; i < 3; i++) {
+      const tile = el('div', 'position:relative;flex:1;aspect-ratio:16/9;background:#000;cursor:pointer;overflow:hidden');
+      const img = gifImg('');
+      const play = el('div', 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:42px;text-shadow:0 1px 4px rgba(0,0,0,.6);pointer-events:none', '\u25B6');
+      tile.append(img, play);
+      tile.title = 'More dogs';
+      tile.onclick = () => { img.src = rand(GIFS); };
+      strip.append(tile);
+    }
+    h.after(strip);
+    break;
+  }
+
+  // 3. "Well" section -> "Woof" pet-Ashley widget
+  for (const h of document.querySelectorAll('h2, h3')) {
+    if ((h.textContent || '').trim() !== 'Well') continue;
+    const sec = h.closest('section') || h.parentElement;
+    // hide the empty card row that follows
+    let sib = h.parentElement;
+    const box = el('div', 'display:flex;gap:16px;align-items:center;margin:12px 0;padding:12px;border:1px solid #ddd;border-radius:6px;font:14px/1.4 ' + FONT);
+    const imgWrap = el('div', 'width:220px;height:150px;flex:none;cursor:pointer;overflow:hidden;border-radius:4px');
+    const img = el('img', 'width:100%;height:100%;object-fit:cover;display:block');
+    img.src = rand(ASHLEY.length ? ASHLEY : GIFS);
+    imgWrap.append(img);
+    let pets = 0;
+    const counter = el('div', 'font-weight:bold;font-size:16px');
+    const update = () => { counter.textContent = 'Ashley has received ' + pets + ' pet' + (pets === 1 ? '' : 's') + '.'; };
+    update();
+    const hint = el('div', 'color:#666;margin-top:4px', 'Click Ashley to pet her.');
+    imgWrap.onclick = () => { pets++; update(); if (pets % 3 === 0 && ASHLEY.length) img.src = rand(ASHLEY); };
+    const right = el('div');
+    right.append(el('div', 'font-weight:bold;font-size:15px;margin-bottom:4px', 'Pet Ashley'), counter, hint);
+    box.append(imgWrap, right);
+    h.after(box);
+    // remove the empty bordered boxes in this section
+    sec.querySelectorAll('div, li').forEach(d => {
+      const r = d.getBoundingClientRect();
+      if (d !== box && r.width > 100 && r.height > 100 && !(d.innerText || '').trim() && !d.querySelector('img, video, canvas, svg, iframe')) d.remove();
+    });
+    break;
+  }
+
+  // 4. Any remaining big empty gray media boxes -> dog gif
+  const fillEmpties = () => {
+    document.querySelectorAll('div, figure').forEach(d => {
+      const r = d.getBoundingClientRect();
+      if (r.width < 150 || r.height < 100 || d.dataset.dogfilled) return;
+      const bg = getComputedStyle(d).backgroundColor;
+      const grayish = /rgba?\((\d+), \2, \2/.test(bg) || bg === 'rgb(235, 235, 235)' || bg === 'rgb(242, 242, 242)';
+      if (!grayish || (d.innerText || '').trim() || d.querySelector('img, video, canvas, svg, iframe')) return;
+      d.dataset.dogfilled = '1';
+      d.append(gifImg('position:absolute;inset:0'));
+      if (getComputedStyle(d).position === 'static') d.style.position = 'relative';
+    });
+  };
+  setTimeout(fillEmpties, 3000);
+  setTimeout(fillEmpties, 8000);
+})();
+</script>
+"""
+
+
 CREDIT = """
 <div id="nytimes-dog-credit" style="position:fixed;top:6px;left:8px;z-index:2147483647;font-size:16px;line-height:1;opacity:.65;cursor:help">&#10067;<span style="display:none;position:absolute;top:20px;left:0;width:230px;background:#111;color:#fff;font:12px/1.5 -apple-system,Helvetica,Arial,sans-serif;padding:6px 9px;border-radius:4px;white-space:normal">parody site by <a href="https://brian.abelson.live" style="color:#ffd479">brian abelson</a>, creator of nytimes.cat</span></div>
 <style>#nytimes-dog-credit:hover{opacity:1 !important}#nytimes-dog-credit:hover span{display:block !important}</style>
@@ -540,6 +653,7 @@ def main():
     gif_urls = json.dumps([GIF_PREFIX + g for g in gifs])
     ashley_urls = json.dumps([GIF_PREFIX + g for g in ashley])
     runtime_js = DOGIFY_JS.replace("__GIF_URLS__", gif_urls).replace("__ASHLEY_URLS__", ashley_urls)
+    runtime_js += WIDGETS_JS.replace("__GIF_URLS__", gif_urls).replace("__ASHLEY_URLS__", ashley_urls)
 
     deck = GifDeck(gifs, ashley)
     dogifier = Dogifier(deck, runtime_js)
