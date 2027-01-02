@@ -340,6 +340,7 @@ WIDGETS_JS = r"""
     return i;
   };
 
+  const main = () => {
   // 1. Weather loading skeletons -> Dog Forecast cards
   const FORECASTS = [
     ['Sunny', '100% chance of fetch'],
@@ -364,7 +365,9 @@ WIDGETS_JS = r"""
 
   // 2. "Watch Today's Videos" -> "Watch Today's Dogs" gif strip
   for (const h of document.querySelectorAll('h2, h3')) {
+    if (h.dataset.dogified) break;
     if ((h.textContent || '').trim() !== "Watch Today's Videos") continue;
+    h.dataset.dogified = '1';
     h.textContent = "Watch Today's Dogs";
     const sec = h.closest('section') || h.parentElement;
     const strip = el('div', 'display:flex;gap:12px;margin:12px 0;');
@@ -383,7 +386,9 @@ WIDGETS_JS = r"""
 
   // 3. "Well" section -> "Woof" pet-Ashley widget
   for (const h of document.querySelectorAll('h2, h3')) {
+    if (h.dataset.dogified) continue;
     if ((h.textContent || '').trim() !== 'Well') continue;
+    h.dataset.dogified = '1';
     const sec = h.closest('section') || h.parentElement;
     // hide the empty card row that follows
     let sib = h.parentElement;
@@ -425,6 +430,12 @@ WIDGETS_JS = r"""
   };
   setTimeout(fillEmpties, 3000);
   setTimeout(fillEmpties, 8000);
+  };
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', main);
+  else main();
+  // NYT mounts widgets lazily; keep trying for a while.
+  let tries = 0;
+  const t = setInterval(() => { main(); if (++tries > 10) clearInterval(t); }, 2000);
 })();
 </script>
 """
