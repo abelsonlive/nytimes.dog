@@ -40,7 +40,9 @@ If you move the folder, click **Load unpacked** again and choose it in its new p
 
 ## How the site works
 
-- `build.py` renders the homepage in Chromium and swaps the pictures.
+- `build.py` renders the homepage in Chromium and swaps the pictures. It does this twice, because
+  the Times lays out phones differently: the desktop snapshot is `/` and the phone one is `/m/`.
+  Screens under 740px wide are sent to the phone one, and the address bar still shows `/`.
 - `match.py` pairs each headline with the best-fitting dog, using a small sentence-embedding model
   that runs on the CPU. No dog appears twice, and Brian's dog Ashley is on every page.
 - `mirror/runtime.js` runs in the page. It keeps the dogs in place when the Times's own scripts try

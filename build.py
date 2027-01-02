@@ -46,6 +46,30 @@ DOGS = ROOT / "dogs"
 SITE_BASE = os.environ.get("SITE_BASE", "//nytimes.dog/")
 DOG_PREFIX = SITE_BASE + "dogs/"
 
+# The Times lays out phones and desktops differently, and a capture only holds
+# what was rendered at its own width, so each gets a snapshot.
+VIEWPORTS = {"desktop": {"width": 1440, "height": 1000}, "phone": {"width": 390, "height": 844}}
+PAGES = {"desktop": "", "phone": "m/"}
+PHONE_QUERY = "(max-width: 739px)"
+
+
+def layout_switch(layout):
+    """Head markup that sends each screen width to its own snapshot. Phones load
+    m/, then the address goes back to / so the Times's scripts see the homepage."""
+    other = SITE_BASE + PAGES["desktop" if layout == "phone" else "phone"]
+    # Runs only when this is the right page for the screen.
+    stay = "history.replaceState(null, '', location.origin + '/' + location.search + location.hash);" \
+        if layout == "phone" else ""
+    # The viewport tag must precede the script, or phones report a desktop width.
+    return f"""<meta name="viewport" content="width=device-width, initial-scale=1"><script>(() => {{
+  const phone = matchMedia('{PHONE_QUERY}');
+  const go = () => {{ if (phone.matches !== {str(layout == "phone").lower()}) location.replace('{other}' + location.search); }};
+  go();
+  phone.addEventListener('change', go);
+  if (phone.matches === {str(layout == "phone").lower()}) {{ {stay} }}
+}})();</script>"""
+
+
 IMG_EXT = re.compile(r"\.(jpe?g|png|webp|avif|gif)(\?|#|$)", re.I)
 CSS_URL = re.compile(r"url\((['\"]?)(.*?)\1\)")
 
@@ -54,12 +78,13 @@ class Dogifier(HTMLParser):
     """Re-emits the captured page with its pictures swapped. `chosen` maps the
     data-dog number the capture put on each picture to a clip name."""
 
-    def __init__(self, chosen, spares, runtime_js):
+    def __init__(self, chosen, spares, runtime_js, switch):
         super().__init__(convert_charrefs=False)
         self.chosen = chosen
         self.spares = spares
         self.result = []
         self.runtime_js = runtime_js
+        self.switch = switch
         self.in_style = False
 
     # -- helpers ----------------------------------------------------------
@@ -117,6 +142,7 @@ class Dogifier(HTMLParser):
             self.in_style = True
         self.emit_tag(tag, self.dogify_attrs(tag, attrs), self_closing)
         if tag == "head":
+            self.out(self.switch)
             self.out(f'<base href="{SOURCE}">')
             self.out(f'<script id="nytimes-dog-runtime">{self.runtime_js}</script>')
 
@@ -148,8 +174,17 @@ SLOTS_JS = """() => {
   %s
   // All the text NYT links to a story with: headline, summary, kicker.
   const words = {};
+  // innerText is empty for sections the browser has not rendered (most of the
+  // phone page), so read the text nodes.
+  const textOf = el => {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), parts = [];
+    while (walk.nextNode()) {
+      if (!walk.currentNode.parentElement.closest('style, script, svg')) parts.push(walk.currentNode.nodeValue);
+    }
+    return parts.join(' ').replace(/\\s+/g, ' ').trim();
+  };
   for (const a of document.querySelectorAll('a[href]')) {
-    const path = storyPath(a), text = (a.innerText || '').replace(/\\s+/g, ' ').trim();
+    const path = storyPath(a), text = textOf(a);
     if (path && text.length > 12 && !(words[path] || []).includes(text)) (words[path] = words[path] || []).push(text);
   }
   // NYT's scripts nest links inside links. Saved HTML cannot hold that: the
@@ -171,123 +206,136 @@ SLOTS_JS = """() => {
 }"""
 
 
+def capture(page):
+    """Load the homepage in this tab and return its HTML and picture slots."""
+    page.goto(SOURCE, wait_until="domcontentloaded", timeout=90_000)
+    content = page.content()
+    for _ in range(6):  # let DataDome clear and lazy content settle
+        if "captcha-delivery" not in content and "Please enable JS" not in content:
+            break
+        page.wait_for_timeout(5_000)
+        content = page.content()
+    if "captcha-delivery" not in content and "Please enable JS" not in content:
+        # Let initial hydration finish before touching the page — scrolling
+        # too early starves the lazy-chunk machinery (deep-section styles
+        # never inject otherwise).
+        page.wait_for_timeout(8_000)
+        # Scroll the whole page so lazy below-fold images and sections
+        # load before capture — at view time their dynamic loads would
+        # fail CORS from our origin and render as empty boxes.
+        # Scroll slowly: late sections inject their content and styles only
+        # after dwelling in view, so give each viewport time.
+        # Fine-grained two-pass scroll: NYT's deep-section chunks inject
+        # only when sections dwell in view; half-viewport steps keep each
+        # section intersecting through multiple scroll events, and the
+        # second pass catches anything queued during the first.
+        page.evaluate("""async () => {
+          const step = window.innerHeight / 2;
+          for (let pass = 0; pass < 2; pass++) {
+            for (let y = 0; y <= document.body.scrollHeight; y += step) {
+              window.scrollTo(0, y);
+              await new Promise(r => setTimeout(r, 600));
+            }
+          }
+          window.scrollTo(0, 0);
+        }""")
+        page.wait_for_timeout(6_000)
+        # Deep-section style injection is racy: nudge scroll and poll until
+        # the rules for the deepest well-section actually exist in the
+        # CSSOM (deploy-agnostic marker: the section's own class hash).
+        rounds = page.evaluate("""async () => {
+          const hasRules = () => {
+            const el = document.querySelector('[data-testid=well-section] h3, [data-testid=well-section] h2');
+            if (!el) return true;
+            const cls = (el.className || '').split(' ')[0];
+            if (!cls) return true;
+            for (const s of document.styleSheets) {
+              try { if ([...s.cssRules].some(r => r.cssText.includes(cls))) return true; } catch (e) {}
+            }
+            return false;
+          };
+          for (let i = 0; i < 12; i++) {
+            if (hasRules()) return i;
+            window.scrollTo(0, document.body.scrollHeight);
+            await new Promise(r => setTimeout(r, 1500));
+            window.scrollTo(0, 0);
+            await new Promise(r => setTimeout(r, 1500));
+          }
+          return -1;
+        }""")
+        print(f"Deep-section styles present after nudge round: {rounds}")
+        # Bake every stylesheet into the captured HTML: styles applied via
+        # JS (adoptedStyleSheets, CSSOM insertRule) never serialize into
+        # page.content(), which leaves below-fold sections unstyled on the
+        # mirror. Fetch linked CSS too, so nothing depends on NYT serving
+        # stylesheets to our origin at view time. Relative url()s in
+        # external CSS are rewritten to absolute: inlined, they would
+        # otherwise resolve against the document base, breaking fonts.
+        # Bake the FULL CSSOM: deep-section styles live in constructed
+        # stylesheets (href=null, readable via cssRules) that never
+        # serialize into page.content(). Cross-origin sheets can't be
+        # read, so fetch those by href instead.
+        baked_css = page.evaluate("""async () => {
+          const parts = [];
+          const seen = new Set();
+          const absolutize = (css, base) => css.replace(
+            /url\\((['"]?)(?!data:|https?:|blob:|#|\\/)([^'")]+)\\1\\)/g,
+            (m, q, u) => 'url("' + new URL(u, base).href + '")');
+          let i = 0;
+          for (const sheet of document.styleSheets) {
+            try {
+              const rules = [...sheet.cssRules].map(r => r.cssText).join('\\n');
+              if (rules.trim()) {
+                parts.push('/* sheet ' + (sheet.href || 'constructed-' + i) + ' */\\n' + rules);
+                if (sheet.href) seen.add(sheet.href);
+              }
+            } catch (e) {}
+            i++;
+          }
+          for (const link of document.querySelectorAll('link[rel~=stylesheet]')) {
+            if (seen.has(link.href)) continue;
+            try {
+              const t = await (await fetch(link.href)).text();
+              parts.push('/* ' + link.href + ' */\\n' + absolutize(t, link.href));
+            } catch (e) {}
+          }
+          return parts.join('\\n');
+        }""")
+        slots = page.evaluate(SLOTS_JS % (ROOT / "mirror" / "story.js").read_text())
+        content = page.content()
+        if baked_css:
+            baked = '<style id="nytimes-dog-baked-css">\n' + baked_css.replace("</style>", "<\\/style>") + "\n</style>"
+            content = content.replace("</head>", baked + "\n</head>", 1)
+            print(f"Baked {len(baked_css)} chars of CSS into the capture")
+    if "captcha-delivery" in content or "Please enable JS" in content:
+        raise RuntimeError("DataDome challenge was not solved")
+    return {"html": content, "slots": slots}
+
+
 def fetch_playwright(user_agent):
     # nytimes.com sits behind DataDome; plain HTTP gets a 403 challenge, and
     # headless Chromium gets a captcha. A headed browser (run under xvfb in CI)
-    # passes, so render the homepage there and take the serialized DOM.
+    # passes, so render the homepage there and take the serialized DOM. The
+    # phone snapshot is a narrow window with the same desktop identity: a mobile
+    # user agent on this machine gets a captcha.
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
             headless=False, args=["--disable-blink-features=AutomationControlled"]
         )
-        context_args = {"user_agent": user_agent, "viewport": {"width": 1440, "height": 1000}}
+        context_args = {"user_agent": user_agent}
         if PROXY_URL:
             context_args["proxy"] = {"server": PROXY_URL}
-        page = browser.new_page(**context_args)
-        page.goto(SOURCE, wait_until="domcontentloaded", timeout=90_000)
-        content = page.content()
-        for _ in range(6):  # let DataDome clear and lazy content settle
-            if "captcha-delivery" not in content and "Please enable JS" not in content:
-                break
-            page.wait_for_timeout(5_000)
-            content = page.content()
-        if "captcha-delivery" not in content and "Please enable JS" not in content:
-            # Let initial hydration finish before touching the page — scrolling
-            # too early starves the lazy-chunk machinery (deep-section styles
-            # never inject otherwise).
-            page.wait_for_timeout(8_000)
-            # Scroll the whole page so lazy below-fold images and sections
-            # load before capture — at view time their dynamic loads would
-            # fail CORS from our origin and render as empty boxes.
-            # Scroll slowly: late sections inject their content and styles only
-            # after dwelling in view, so give each viewport time.
-            # Fine-grained two-pass scroll: NYT's deep-section chunks inject
-            # only when sections dwell in view; half-viewport steps keep each
-            # section intersecting through multiple scroll events, and the
-            # second pass catches anything queued during the first.
-            page.evaluate("""async () => {
-              const step = window.innerHeight / 2;
-              for (let pass = 0; pass < 2; pass++) {
-                for (let y = 0; y <= document.body.scrollHeight; y += step) {
-                  window.scrollTo(0, y);
-                  await new Promise(r => setTimeout(r, 600));
-                }
-              }
-              window.scrollTo(0, 0);
-            }""")
-            page.wait_for_timeout(6_000)
-            # Deep-section style injection is racy: nudge scroll and poll until
-            # the rules for the deepest well-section actually exist in the
-            # CSSOM (deploy-agnostic marker: the section's own class hash).
-            rounds = page.evaluate("""async () => {
-              const hasRules = () => {
-                const el = document.querySelector('[data-testid=well-section] h3, [data-testid=well-section] h2');
-                if (!el) return true;
-                const cls = (el.className || '').split(' ')[0];
-                if (!cls) return true;
-                for (const s of document.styleSheets) {
-                  try { if ([...s.cssRules].some(r => r.cssText.includes(cls))) return true; } catch (e) {}
-                }
-                return false;
-              };
-              for (let i = 0; i < 12; i++) {
-                if (hasRules()) return i;
-                window.scrollTo(0, document.body.scrollHeight);
-                await new Promise(r => setTimeout(r, 1500));
-                window.scrollTo(0, 0);
-                await new Promise(r => setTimeout(r, 1500));
-              }
-              return -1;
-            }""")
-            print(f"Deep-section styles present after nudge round: {rounds}")
-            # Bake every stylesheet into the captured HTML: styles applied via
-            # JS (adoptedStyleSheets, CSSOM insertRule) never serialize into
-            # page.content(), which leaves below-fold sections unstyled on the
-            # mirror. Fetch linked CSS too, so nothing depends on NYT serving
-            # stylesheets to our origin at view time. Relative url()s in
-            # external CSS are rewritten to absolute: inlined, they would
-            # otherwise resolve against the document base, breaking fonts.
-            # Bake the FULL CSSOM: deep-section styles live in constructed
-            # stylesheets (href=null, readable via cssRules) that never
-            # serialize into page.content(). Cross-origin sheets can't be
-            # read, so fetch those by href instead.
-            baked_css = page.evaluate("""async () => {
-              const parts = [];
-              const seen = new Set();
-              const absolutize = (css, base) => css.replace(
-                /url\\((['"]?)(?!data:|https?:|blob:|#|\\/)([^'")]+)\\1\\)/g,
-                (m, q, u) => 'url("' + new URL(u, base).href + '")');
-              let i = 0;
-              for (const sheet of document.styleSheets) {
-                try {
-                  const rules = [...sheet.cssRules].map(r => r.cssText).join('\\n');
-                  if (rules.trim()) {
-                    parts.push('/* sheet ' + (sheet.href || 'constructed-' + i) + ' */\\n' + rules);
-                    if (sheet.href) seen.add(sheet.href);
-                  }
-                } catch (e) {}
-                i++;
-              }
-              for (const link of document.querySelectorAll('link[rel~=stylesheet]')) {
-                if (seen.has(link.href)) continue;
-                try {
-                  const t = await (await fetch(link.href)).text();
-                  parts.push('/* ' + link.href + ' */\\n' + absolutize(t, link.href));
-                } catch (e) {}
-              }
-              return parts.join('\\n');
-            }""")
-            slots = page.evaluate(SLOTS_JS % (ROOT / "mirror" / "story.js").read_text())
-            content = page.content()
-            if baked_css:
-                baked = '<style id="nytimes-dog-baked-css">\n' + baked_css.replace("</style>", "<\\/style>") + "\n</style>"
-                content = content.replace("</head>", baked + "\n</head>", 1)
-                print(f"Baked {len(baked_css)} chars of CSS into the capture")
+        context = browser.new_context(**context_args)
+        pages = {}
+        for layout, viewport in VIEWPORTS.items():
+            page = context.new_page()
+            page.set_viewport_size(viewport)
+            pages[layout] = capture(page)
+            page.close()
         browser.close()
-    if "captcha-delivery" in content or "Please enable JS" in content:
-        raise RuntimeError("DataDome challenge was not solved")
-    return {"html": content, "slots": slots}
+    return pages
 
 
 def fetch():
@@ -517,21 +565,9 @@ def choose(slots, tags, ashley):
     chosen = {str(i): name or (unused.pop() if unused else backup.pop()) for i, name in enumerate(picked)}
     return chosen, stories, ashley, groups
 
-def main():
-    capture = Path(sys.argv[2]) if sys.argv[1:2] == ["--capture"] else None
-    if capture and capture.exists():
-        page = json.loads(capture.read_text())
-    else:
-        page = fetch()
-        if capture:
-            capture.write_text(json.dumps(page))
-
-    tags, files = load_dogs()
-    ashley = [Path(line.strip()).stem for line in (ROOT / "gifs" / "ashley.txt").read_text().splitlines() if line.strip()]
-    ashley = [n for n in ashley if n in tags]
+def render(layout, page, tags, ashley):
+    """One captured page with dogs in it, ready to publish."""
     slots = page["slots"]
-    if len(slots) < 40:
-        raise SystemExit(f"Only {len(slots)} pictures captured; keeping the published page")
     chosen, stories, ashley, groups = choose(slots, tags, ashley)
 
     closeups = [n for n, t in tags.items() if t.get("prominence") == 3 and t["quality"] >= 4]
@@ -548,9 +584,29 @@ def main():
     }.items():
         runtime = runtime.replace(key, value)
 
-    dogifier = Dogifier(chosen, [n for n in tags if n not in set(chosen.values())] or list(tags), runtime)
+    spares = [n for n in tags if n not in set(chosen.values())] or list(tags)
+    dogifier = Dogifier(chosen, spares, runtime, layout_switch(layout))
     dogifier.feed(page["html"])
     dogifier.close()
+    matched = sum(1 for s in slots if s["text"])
+    print(f"{layout}: {len(slots)} pictures, {matched} matched to a headline, from {len(tags)} dogs")
+    return mirror_fonts("".join(dogifier.result))
+
+
+def main():
+    saved = Path(sys.argv[2]) if sys.argv[1:2] == ["--capture"] else None
+    if saved and saved.exists():
+        pages = json.loads(saved.read_text())
+    else:
+        pages = fetch()
+        if saved:
+            saved.write_text(json.dumps(pages))
+
+    tags, files = load_dogs()
+    ashley = [n for n in ashley_names() if n in tags]
+    for layout, page in pages.items():
+        if len(page["slots"]) < 40:
+            raise SystemExit(f"Only {len(page['slots'])} {layout} pictures captured; keeping the published page")
 
     if OUT.exists():
         shutil.rmtree(OUT)
@@ -560,11 +616,12 @@ def main():
     for credits in ("dogs", "gifs"):
         shutil.copy2(ROOT / credits / "CREDITS.md", OUT / "dogs" / f"CREDITS-{credits}.md")
 
-    (OUT / "index.html").write_text(mirror_fonts("".join(dogifier.result)))
+    for layout, page in pages.items():
+        dest = OUT / PAGES[layout] / "index.html"
+        dest.parent.mkdir(exist_ok=True)
+        dest.write_text(render(layout, page, tags, ashley))
     (OUT / "CNAME").write_text("nytimes.dog\n")
     (OUT / ".nojekyll").touch()
-    matched = sum(1 for s in slots if s["text"])
-    print(f"{len(slots)} pictures, {matched} matched to a headline, from {len(tags)} dogs")
 
 
 if __name__ == "__main__":
