@@ -277,20 +277,20 @@ DOGIFY_JS = r"""
   setInterval(zap, 3000);
   // Ashley (Brian's dog) always gets the largest image slot in the first
   // viewport; the element keeps her gif across repaints via `assigned`.
-  let ashleyPlaced = false;
+  let ashleyEl = null;
   const putAshley = () => {
-    if (ashleyPlaced || !ASHLEY.length) return;
+    if (!ASHLEY.length) return;
+    if (ashleyEl && ashleyEl.isConnected && (ashleyEl.src || '').includes('ashley')) return;
     const imgs = [...document.querySelectorAll('img')]
       .filter(i => i.getBoundingClientRect().top < innerHeight && i.getBoundingClientRect().width > 250)
       .sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width);
     if (!imgs.length) return;
-    assigned.set(imgs[0], ASHLEY[Math.floor(Math.random() * ASHLEY.length)]);
-    paint(imgs[0]);
-    ashleyPlaced = true;
+    ashleyEl = imgs[0];
+    assigned.set(ashleyEl, ASHLEY[Math.floor(Math.random() * ASHLEY.length)]);
+    paint(ashleyEl);
   };
+  setInterval(putAshley, 2000);
   putAshley();
-  setTimeout(putAshley, 1500);
-  setTimeout(putAshley, 4000);
   // The floating mini-nav's show/hide scroll listener is CORS-broken on our
   // origin; reimplement it. NYT parks it offscreen via transform+visibility
   // until the masthead is scrolled past. Look it up lazily: this script runs
