@@ -37,7 +37,8 @@ CUTS = CACHE / "cuts.json"
 TAGS = CACHE / "tags.json"
 
 API = "https://commons.wikimedia.org/w/api.php"
-UA = "dog-clip-finder/1.0"
+# Wikimedia asks heavy users to identify themselves; set this to add a contact.
+UA = os.environ.get("CORPUS_USER_AGENT", "dog-clip-finder/1.0")
 MODEL = os.environ.get("TAG_MODEL", "anthropic/claude-haiku-5.5")
 
 CLIP_SECONDS = 3
@@ -364,9 +365,13 @@ MILITARY = re.compile(
     r"soldier|camouflage|military|army\b|marines|troops?\b|tactical|infantry|fatigues|mwd|k-?9 unit"
     r"|\bmwd\b|air force|navy\b|coast guard|police dog|politie|police officer", re.I)
 
+# Real attacks and deaths, two sources that do not belong on the page, and one
+# clip ("dog") whose source is unknown.
+UNSUITABLE = re.compile(r"^dog$|attack|hung-to-death|husky-kills|hermann-g|the-andrew-show", re.I)
+
 
 def approved(name, tags):
-    if MILITARY.search(name) or MILITARY.search(tags["caption"]):
+    if MILITARY.search(name) or MILITARY.search(tags["caption"]) or UNSUITABLE.search(name):
         return False
     # gifs/list.json was picked by hand, and that outranks the model.
     if f"{name}.gif" in CURATED:
@@ -402,6 +407,14 @@ def tag(only=None):
 
 
 # -- build -----------------------------------------------------------------
+# Commons author fields that do not survive strip_tags().
+AUTHORS = {
+    "Agility": "Caronna (assumed)",
+    "Madsen Scratching His Back": "[Designermadsen](https://commons.wikimedia.org/wiki/User:Designermadsen)",
+    "Summer Dog - video": "[OakleyOriginals](https://www.flickr.com/photos/oakleyoriginals/)",
+}
+
+
 def build():
     tags, cuts = load(TAGS, {}), load(CUTS, {})
     found = load(CANDIDATES, {})
@@ -433,7 +446,7 @@ def build():
             f = found[title]
             lic = f"[{f['license']}]({f['license_url']})" if f["license_url"] else f["license"]
             label = re.sub(r"^File:|\.[A-Za-z0-9]+$", "", title)
-            lines.append(f"- {', '.join(f'`{n}`' for n in names)}: [{label}]({f['page']}) by {f['artist']}, {lic}\n")
+            lines.append(f"- {', '.join(f'`{n}`' for n in names)}: [{label}]({f['page']}) by {AUTHORS.get(label, f['artist'])}, {lic}\n")
     (DOGS / "CREDITS.md").write_text(
         "# Credits\n\nCut, resized and converted to animated WebP from these Wikimedia Commons files. Clips made\n"
         "from CC BY-SA files are under the same licence as their source. Clips that are not listed here\n"

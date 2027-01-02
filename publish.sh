@@ -3,8 +3,8 @@
 # gh-pages branch. Does not work from GitHub Actions: nytimes.com captcha-walls
 # its runner IPs.
 #
-# This checkout is deploy-only: every run resets it to origin/main. Edit in
-# another clone and push.
+# Use a deploy-only checkout: every run resets it to origin/main. Edit in
+# another clone and push. REPO defaults to the folder this script is in.
 set -euo pipefail
 
 REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
