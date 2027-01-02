@@ -421,6 +421,18 @@ def group_map(tags):
             groups.setdefault(c["name"], f"cut:{title}")
     for n in tags:
         groups.setdefault(n, n)
+    # Re-cuts of the same source under a variant name (x, x-2, x-ogg) share a group.
+    for n in tags:
+        base = n
+        while True:
+            shorter = re.sub(r"-(ogg|\d+)$", "", base)
+            if shorter == base:
+                break
+            base = shorter
+            if base in groups:
+                if base != n:
+                    groups[n] = groups[base]
+                break
     for n in ashley_names():
         groups[n] = "ashley:" + n  # her clips are different videos
     keys = {g: i for i, g in enumerate(sorted(set(groups.values())))}
