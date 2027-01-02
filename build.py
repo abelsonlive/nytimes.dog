@@ -305,7 +305,29 @@ def fetch_playwright(user_agent):
               window.scrollTo(0, 0);
             }""")
             page.wait_for_timeout(4_000)
+            # Bake every stylesheet into the captured HTML: styles applied via
+            # JS (adoptedStyleSheets, CSSOM insertRule) never serialize into
+            # page.content(), which leaves below-fold sections unstyled on the
+            # mirror. Fetch linked CSS too, so nothing depends on NYT serving
+            # stylesheets to our origin at view time.
+            baked_css = page.evaluate("""async () => {
+              const parts = [];
+              for (const sheet of document.adoptedStyleSheets) {
+                try { parts.push([...sheet.cssRules].map(r => r.cssText).join('\\n')); } catch (e) {}
+              }
+              for (const link of document.querySelectorAll('link[rel~=stylesheet]')) {
+                try {
+                  const t = await (await fetch(link.href)).text();
+                  parts.push('/* ' + link.href + ' */\\n' + t);
+                } catch (e) {}
+              }
+              return parts.join('\\n');
+            }""")
             content = page.content()
+            if baked_css:
+                baked = '<style id="nytimes-dog-baked-css">\n' + baked_css.replace("</style>", "<\\/style>") + "\n</style>"
+                content = content.replace("</head>", baked + "\n</head>", 1)
+                print(f"Baked {len(baked_css)} chars of CSS into the capture")
         browser.close()
     if "captcha-delivery" in content or "Please enable JS" in content:
         raise RuntimeError("DataDome challenge was not solved")
