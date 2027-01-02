@@ -1,3 +1,9 @@
 site/
 .venv/
+.venv-old/
+.browsers/
+.gh-pages/
+.cache/
+.publish.lock
+publish.log
 __pycache__/
