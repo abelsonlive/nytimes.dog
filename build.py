@@ -46,14 +46,19 @@ CSS_URL = re.compile(r"url\((['\"]?)(.*?)\1\)")
 
 
 class GifDeck:
-    """Shuffled round-robin over the GIF list, like nextGif() in content.js."""
+    """Shuffled round-robin over the GIF list, like nextGif() in content.js.
+    The first deal is always Ashley (Brian's dog), so she is near the top."""
 
-    def __init__(self, names):
+    def __init__(self, names, ashley=()):
         self.names = names
+        self.ashley = list(ashley)
         self.deck = []
         self.dealt = 0
 
     def next(self):
+        if self.dealt == 0 and self.ashley:
+            self.dealt += 1
+            return GIF_PREFIX + random.choice(self.ashley)
         if not self.deck:
             self.deck = self.names[:]
             random.shuffle(self.deck)
@@ -181,8 +186,14 @@ DOGIFY_JS = r"""
 // the original photos, so this watcher keeps the dogs in place.
 (() => {
   const GIFS = __GIF_URLS__;
+  const ASHLEY = __ASHLEY_URLS__; // Brian's dog: always the first gif dealt
   let order = [];
+  let firstDeal = true;
   const next = () => {
+    if (firstDeal && ASHLEY.length) {
+      firstDeal = false;
+      return ASHLEY[Math.floor(Math.random() * ASHLEY.length)];
+    }
     if (!order.length) {
       order = [...GIFS];
       for (let i = order.length - 1; i > 0; i--) {
@@ -510,10 +521,16 @@ def main():
     gifs = list(dict.fromkeys([*listed, *on_disk]))
     page = fetch()
 
-    gif_urls = json.dumps([GIF_PREFIX + g for g in gifs])
-    runtime_js = DOGIFY_JS.replace("__GIF_URLS__", gif_urls)
+    ashley = []
+    ashley_file = ROOT / "gifs" / "ashley.txt"
+    if ashley_file.exists():
+        ashley = [l.strip() for l in ashley_file.read_text().splitlines() if l.strip()]
 
-    deck = GifDeck(gifs)
+    gif_urls = json.dumps([GIF_PREFIX + g for g in gifs])
+    ashley_urls = json.dumps([GIF_PREFIX + g for g in ashley])
+    runtime_js = DOGIFY_JS.replace("__GIF_URLS__", gif_urls).replace("__ASHLEY_URLS__", ashley_urls)
+
+    deck = GifDeck(gifs, ashley)
     dogifier = Dogifier(deck, runtime_js)
     dogifier.result = []
     dogifier.feed(page)
