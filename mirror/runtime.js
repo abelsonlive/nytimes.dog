@@ -290,34 +290,40 @@
   };
 
   // Carousels lose their slide buttons on our origin; wire them ourselves.
+  // Two layouts exist: scroll-snap tracks (scrollBy) and translated grids
+  // (transform). Class names are hashed per deploy, so match loosely.
   const carousels = () => {
     for (const prev of document.querySelectorAll('button[aria-label*="previous slide" i]')) {
       if (prev.dataset.dogwired) continue;
-      const next = [...prev.parentElement.parentElement.querySelectorAll('button[aria-label*="next slide" i]')][0];
-      if (!next) continue;
-      let outer = prev;
-      for (let i = 0; i < 10 && outer; i++) {
-        outer = outer.parentElement;
-        if (outer && outer.querySelector('[class*=paginatedGrid], [class*=carouselOuterClass]')) break;
+      let cont = prev;
+      for (let i = 0; i < 14 && cont; i++) {
+        cont = cont.parentElement;
+        if (cont && cont !== document.body && cont.querySelector('ol, [class*=scrollCards], [class*=paginatedGrid]')) break;
       }
-      if (!outer) continue;
-      const track = outer.querySelector('[class*=paginatedGrid]') || outer.querySelector('[class*=carouselOuterClass] > *');
-      if (!track || track.children.length < 2) continue;
+      if (!cont || cont === document.body) continue;
+      const next = cont.querySelector('button[aria-label*="next slide" i]');
+      const track = cont.querySelector('ol[class*=scrollCards], ol[class*=carousel-ol], [class*=scrollCards], [class*=paginatedGrid]');
+      if (!next || !track || track.children.length < 2) continue;
       prev.dataset.dogwired = next.dataset.dogwired = '1';
-      const slides = [...track.children];
-      const base = slides[0].offsetLeft;
-      let index = 0;
-      const show = i => {
-        index = ((i % slides.length) + slides.length) % slides.length;
-        track.style.transition = 'transform .3s ease';
-        track.style.transform = `translateX(${base - slides[index].offsetLeft}px)`;
-        const dots = outer.querySelectorAll('[class*=dot], [aria-label*="slide " i]');
-        dots.forEach((d, k) => d.setAttribute('aria-current', k === index ? 'true' : 'false'));
-      };
-      prev.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); show(index - 1); }, true);
-      next.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); show(index + 1); }, true);
+      if (track.matches('[class*=paginatedGrid]')) {
+        const slides = [...track.children];
+        const base = slides[0].offsetLeft;
+        let index = 0;
+        const show = i => {
+          index = ((i % slides.length) + slides.length) % slides.length;
+          track.style.transition = 'transform .3s ease';
+          track.style.transform = `translateX(${base - slides[index].offsetLeft}px)`;
+        };
+        prev.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); show(index - 1); }, true);
+        next.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); show(index + 1); }, true);
+      } else {
+        const step = () => Math.max(track.clientWidth * 0.85, 150);
+        prev.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); track.scrollBy({ left: -step(), behavior: 'smooth' }); }, true);
+        next.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); track.scrollBy({ left: step(), behavior: 'smooth' }); }, true);
+      }
     }
   };
+
 
   const keep = () => {
     for (const job of [scan.bind(null, document), tidy, stickNav, videos, petDog, fillBlanks, credit, carousels]) {
