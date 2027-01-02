@@ -302,6 +302,10 @@ def fetch_playwright(user_agent):
             page.wait_for_timeout(5_000)
             content = page.content()
         if "captcha-delivery" not in content and "Please enable JS" not in content:
+            # Let initial hydration finish before touching the page — scrolling
+            # too early starves the lazy-chunk machinery (deep-section styles
+            # never inject otherwise).
+            page.wait_for_timeout(8_000)
             # Scroll the whole page so lazy below-fold images and sections
             # load before capture — at view time their dynamic loads would
             # fail CORS from our origin and render as empty boxes.
