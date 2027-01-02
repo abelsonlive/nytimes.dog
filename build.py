@@ -290,7 +290,7 @@ def fetch_playwright(user_agent):
         browser = pw.chromium.launch(
             headless=False, args=["--disable-blink-features=AutomationControlled"]
         )
-        context_args = {"user_agent": user_agent, "viewport": {"width": 1440, "height": 2000}}
+        context_args = {"user_agent": user_agent, "viewport": {"width": 1440, "height": 1000}}
         if PROXY_URL:
             context_args["proxy"] = {"server": PROXY_URL}
         page = browser.new_page(**context_args)
@@ -307,11 +307,17 @@ def fetch_playwright(user_agent):
             # fail CORS from our origin and render as empty boxes.
             # Scroll slowly: late sections inject their content and styles only
             # after dwelling in view, so give each viewport time.
+            # Fine-grained two-pass scroll: NYT's deep-section chunks inject
+            # only when sections dwell in view; half-viewport steps keep each
+            # section intersecting through multiple scroll events, and the
+            # second pass catches anything queued during the first.
             page.evaluate("""async () => {
-              const step = window.innerHeight;
-              for (let y = 0; y <= document.body.scrollHeight; y += step) {
-                window.scrollTo(0, y);
-                await new Promise(r => setTimeout(r, 1200));
+              const step = window.innerHeight / 2;
+              for (let pass = 0; pass < 2; pass++) {
+                for (let y = 0; y <= document.body.scrollHeight; y += step) {
+                  window.scrollTo(0, y);
+                  await new Promise(r => setTimeout(r, 600));
+                }
               }
               window.scrollTo(0, 0);
             }""")
