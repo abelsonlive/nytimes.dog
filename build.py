@@ -366,9 +366,9 @@ WIDGETS_JS = r"""
   // 2. "Watch Today's Videos" -> "Watch Today's Dogs" gif strip
   for (const h of document.querySelectorAll('h2, h3')) {
     if (h.dataset.dogified) break;
-    if ((h.textContent || '').trim() !== "Watch Today's Videos") continue;
+    if (!/^Watch Today[\u2019']s Videos$/.test((h.textContent || '').trim())) continue;
     h.dataset.dogified = '1';
-    h.textContent = "Watch Today's Dogs";
+    h.textContent = 'Watch Today\u2019s Dogs';
     const sec = h.closest('section') || h.parentElement;
     const strip = el('div', 'display:flex;gap:12px;margin:12px 0;');
     for (let i = 0; i < 3; i++) {
