@@ -289,8 +289,38 @@
     addEventListener('resize', place);
   };
 
+  // Carousels lose their slide buttons on our origin; wire them ourselves.
+  const carousels = () => {
+    for (const prev of document.querySelectorAll('button[aria-label*="previous slide" i]')) {
+      if (prev.dataset.dogwired) continue;
+      const next = [...prev.parentElement.parentElement.querySelectorAll('button[aria-label*="next slide" i]')][0];
+      if (!next) continue;
+      let outer = prev;
+      for (let i = 0; i < 10 && outer; i++) {
+        outer = outer.parentElement;
+        if (outer && outer.querySelector('[class*=paginatedGrid], [class*=carouselOuterClass]')) break;
+      }
+      if (!outer) continue;
+      const track = outer.querySelector('[class*=paginatedGrid]') || outer.querySelector('[class*=carouselOuterClass] > *');
+      if (!track || track.children.length < 2) continue;
+      prev.dataset.dogwired = next.dataset.dogwired = '1';
+      const slides = [...track.children];
+      const base = slides[0].offsetLeft;
+      let index = 0;
+      const show = i => {
+        index = ((i % slides.length) + slides.length) % slides.length;
+        track.style.transition = 'transform .3s ease';
+        track.style.transform = `translateX(${base - slides[index].offsetLeft}px)`;
+        const dots = outer.querySelectorAll('[class*=dot], [aria-label*="slide " i]');
+        dots.forEach((d, k) => d.setAttribute('aria-current', k === index ? 'true' : 'false'));
+      };
+      prev.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); show(index - 1); }, true);
+      next.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); show(index + 1); }, true);
+    }
+  };
+
   const keep = () => {
-    for (const job of [scan.bind(null, document), tidy, stickNav, videos, petDog, fillBlanks, credit]) {
+    for (const job of [scan.bind(null, document), tidy, stickNav, videos, petDog, fillBlanks, credit, carousels]) {
       try { job(); } catch (e) { console.warn('nytimes.dog', e); }
     }
   };
