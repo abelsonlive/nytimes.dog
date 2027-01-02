@@ -67,6 +67,29 @@ QUERIES = [
     "intitle:hund",
     "intitle:chien",
     "intitle:perro",
+    'deepcat:"Dogs in water"',
+    'deepcat:"Sled dogs"',
+    'deepcat:"Puppies"',
+    '"dog swimming"',
+    '"dogs swimming"',
+    '"dog surfing"',
+    '"dog running"',
+    '"dogs running"',
+    '"dog catching"',
+    '"dog frisbee"',
+    '"dog agility"',
+    '"dog tricks"',
+    '"dog costume"',
+    '"dogs in snow"',
+    '"puppies playing"',
+    '"dog sleeping"',
+    '"dog eating"',
+    '"dog grooming"',
+    '"dog herding"',
+    '"sheepdog"',
+    '"dog on a skateboard"',
+    '"dog jumping"',
+    '"dog show" grooming',
 ]
 
 
@@ -337,7 +360,14 @@ def describe(jpg):
 CURATED = set(load(GIFS / "list.json", []))
 
 
+MILITARY = re.compile(
+    r"soldier|camouflage|military|army\b|marines|troops?\b|tactical|infantry|fatigues|mwd|k-?9 unit"
+    r"|\bmwd\b|air force|navy\b|coast guard|police dog|politie|police officer", re.I)
+
+
 def approved(name, tags):
+    if MILITARY.search(name) or MILITARY.search(tags["caption"]):
+        return False
     # gifs/list.json was picked by hand, and that outranks the model.
     if f"{name}.gif" in CURATED:
         return True
