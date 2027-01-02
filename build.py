@@ -260,6 +260,20 @@ def fetch_playwright(user_agent):
                 break
             page.wait_for_timeout(5_000)
             content = page.content()
+        if "captcha-delivery" not in content and "Please enable JS" not in content:
+            # Scroll the whole page so lazy below-fold images and sections
+            # load before capture — at view time their dynamic loads would
+            # fail CORS from our origin and render as empty boxes.
+            page.evaluate("""async () => {
+              const step = window.innerHeight;
+              for (let y = 0; y <= document.body.scrollHeight; y += step) {
+                window.scrollTo(0, y);
+                await new Promise(r => setTimeout(r, 700));
+              }
+              window.scrollTo(0, 0);
+            }""")
+            page.wait_for_timeout(4_000)
+            content = page.content()
         browser.close()
     if "captcha-delivery" in content or "Please enable JS" in content:
         raise RuntimeError("DataDome challenge was not solved")
