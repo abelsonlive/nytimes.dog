@@ -9,7 +9,8 @@ WORK=/tmp/nytimes-dog-push
 cd "$REPO"
 
 git fetch -q origin main
-git reset -q --hard origin/main
+# Build from local main (may hold unpushed hotfixes), rebased onto remote.
+git rebase -q origin/main 2>/dev/null || git reset -q --hard origin/main
 
 xvfb-run -a .venv/bin/python build.py
 

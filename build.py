@@ -316,6 +316,18 @@ def fetch_playwright(user_agent):
               window.scrollTo(0, 0);
             }""")
             page.wait_for_timeout(6_000)
+            # Late sections inject their <style> chunks only after settling;
+            # wait for the inline-style payload to stop growing.
+            prev = -1
+            for _ in range(20):
+                size = page.evaluate(
+                    "[...document.querySelectorAll('style')].reduce((a, s) => a + s.textContent.length, 0)"
+                )
+                if size == prev:
+                    break
+                prev = size
+                page.wait_for_timeout(2_000)
+            print(f"Inline style payload settled at {prev} chars")
             # Bake every stylesheet into the captured HTML: styles applied via
             # JS (adoptedStyleSheets, CSSOM insertRule) never serialize into
             # page.content(), which leaves below-fold sections unstyled on the
@@ -364,6 +376,36 @@ def fetch():
     raise RuntimeError("Homepage HTML unavailable after all fetch attempts")
 
 
+FONT_URL = re.compile(
+    r"""url\((['"]?)(/fonts/[^)'"]+|https://www\.nytimes\.com/fonts/[^)'"]+)\1\)"""
+)
+
+
+def mirror_fonts(page_out):
+    """Fonts require CORS at view time and NYT doesn't send it, so every
+    font url in the captured CSS 302s into the void. Download each font into
+    site/fonts/ and rewrite the url to our own origin."""
+    fonts_dir = OUT / "fonts"
+    count = 0
+    for _, url in dict.fromkeys(FONT_URL.findall(page_out)):
+        full = "https://www.nytimes.com" + url if url.startswith("/") else url
+        name = url.rsplit("/", 1)[-1]
+        dest = fonts_dir / name
+        if not dest.exists():
+            try:
+                fonts_dir.mkdir(exist_ok=True)
+                req = urllib.request.Request(full, headers={"User-Agent": USER_AGENT})
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    dest.write_bytes(resp.read())
+            except Exception as exc:
+                print(f"Font fetch failed ({full}): {exc}")
+                continue
+        page_out = page_out.replace(url, SITE_BASE + "fonts/" + name)
+        count += 1
+    print(f"Mirrored {count} fonts into site/fonts/")
+    return page_out
+
+
 def main():
     # Another process keeps adding GIFs to this repo; take the union of
     # list.json and whatever .gif files are actually present.
@@ -387,6 +429,7 @@ def main():
     shutil.copytree(ROOT / "gifs", OUT / "gifs")
 
     page_out = "".join(dogifier.result)
+    page_out = mirror_fonts(page_out)
     (OUT / "index.html").write_text(page_out)
     (OUT / "CNAME").write_text("nytimes.dog\n")
     (OUT / ".nojekyll").touch()
