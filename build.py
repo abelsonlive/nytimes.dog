@@ -240,7 +240,7 @@ DOGIFY_JS = r"""
     let n;
     while (n = w.nextNode()) {
       if (/^(Nasdaq|S&P 500|Dow)$/.test((n.nodeValue || '').trim())) {
-        const item = n.parentElement.closest('section[class*=masthead] [data-testid="item"]');
+        const item = n.parentElement.closest('[data-testid="item"]');
         if (item) item.style.display = 'none';
       }
     }
