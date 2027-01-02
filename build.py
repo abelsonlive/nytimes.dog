@@ -101,10 +101,24 @@ class Dogifier(HTMLParser):
             if name == "style" and value and "url(" in value:
                 value = self.swap_style_urls(value)
             new.append((name, value))
-        names = {n for n, _ in new}
-        if tag == "img" and "src" in names:
+        names = {n for n, _ in attrs}
+        if tag == "img" and ("src" in names or "srcset" in names):
+            # srcset-only imgs (lazy hydration) would otherwise lose their
+            # srcset to the strip above and render as empty boxes.
             gif = self.deck.next()
             new = [("src", gif) if n == "src" else (n, v) for n, v in new]
+            if "src" not in {n for n, _ in new}:
+                new.append(("src", gif))
+            # The gif's intrinsic size differs from the original's; strip
+            # width/height attrs and fill the container instead, or the image
+            # overflows its figure and overlaps neighboring headlines.
+            new = [(n, v) for n, v in new if n not in ("width", "height")]
+            new = [
+                (n, v + ";width:100%;height:100%;object-fit:cover") if n == "style" else (n, v)
+                for n, v in new
+            ]
+            if "style" not in {n for n, _ in new}:
+                new.append(("style", "width:100%;height:100%;object-fit:cover"))
             # Lazy-load: 150+ animated GIFs fetching at once chokes connections
             # and decode memory (partial checkerboard renders).
             new = [(n, v) for n, v in new if n not in ("loading", "decoding")]
@@ -189,6 +203,11 @@ DOGIFY_JS = r"""
       if (!el.src.endsWith(url)) el.src = url;
       el.removeAttribute('srcset');
       el.removeAttribute('sizes');
+      el.removeAttribute('width');
+      el.removeAttribute('height');
+      el.style.width = '100%';
+      el.style.height = '100%';
+      el.style.objectFit = 'cover';
       el.loading = 'lazy';
       el.decoding = 'async';
     } else if (el.localName === 'source') {
