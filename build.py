@@ -250,6 +250,15 @@ DOGIFY_JS = r"""
   };
   zap();
   setInterval(zap, 3000);
+  // The floating mini-nav's show/hide scroll listener is CORS-broken on our
+  // origin; reimplement it. NYT parks it at top:-70 until the masthead is
+  // scrolled past.
+  const miniNav = document.querySelector('[class*=floatingMiniNavContainer]');
+  if (miniNav) {
+    const onScroll = () => { miniNav.style.top = (window.scrollY > 400 ? 0 : -70) + 'px'; };
+    addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+  }
   scan(document);
   setInterval(() => scan(document), 2000); // belt and braces
 })();
@@ -296,29 +305,36 @@ def fetch_playwright(user_agent):
             # Scroll the whole page so lazy below-fold images and sections
             # load before capture — at view time their dynamic loads would
             # fail CORS from our origin and render as empty boxes.
+            # Scroll slowly: late sections inject their content and styles only
+            # after dwelling in view, so give each viewport time.
             page.evaluate("""async () => {
               const step = window.innerHeight;
               for (let y = 0; y <= document.body.scrollHeight; y += step) {
                 window.scrollTo(0, y);
-                await new Promise(r => setTimeout(r, 700));
+                await new Promise(r => setTimeout(r, 1200));
               }
               window.scrollTo(0, 0);
             }""")
-            page.wait_for_timeout(4_000)
+            page.wait_for_timeout(6_000)
             # Bake every stylesheet into the captured HTML: styles applied via
             # JS (adoptedStyleSheets, CSSOM insertRule) never serialize into
             # page.content(), which leaves below-fold sections unstyled on the
             # mirror. Fetch linked CSS too, so nothing depends on NYT serving
-            # stylesheets to our origin at view time.
+            # stylesheets to our origin at view time. Relative url()s in
+            # external CSS are rewritten to absolute: inlined, they would
+            # otherwise resolve against the document base, breaking fonts.
             baked_css = page.evaluate("""async () => {
               const parts = [];
+              const absolutize = (css, base) => css.replace(
+                /url\\((['"]?)(?!data:|https?:|blob:|#|\/)([^'")]+)\\1\\)/g,
+                (m, q, u) => 'url("' + new URL(u, base).href + '")');
               for (const sheet of document.adoptedStyleSheets) {
                 try { parts.push([...sheet.cssRules].map(r => r.cssText).join('\\n')); } catch (e) {}
               }
               for (const link of document.querySelectorAll('link[rel~=stylesheet]')) {
                 try {
                   const t = await (await fetch(link.href)).text();
-                  parts.push('/* ' + link.href + ' */\\n' + t);
+                  parts.push('/* ' + link.href + ' */\\n' + absolutize(t, link.href));
                 } catch (e) {}
               }
               return parts.join('\\n');
