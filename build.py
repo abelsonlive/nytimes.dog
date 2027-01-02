@@ -357,15 +357,29 @@ def fetch_playwright(user_agent):
             # stylesheets to our origin at view time. Relative url()s in
             # external CSS are rewritten to absolute: inlined, they would
             # otherwise resolve against the document base, breaking fonts.
+            # Bake the FULL CSSOM: deep-section styles live in constructed
+            # stylesheets (href=null, readable via cssRules) that never
+            # serialize into page.content(). Cross-origin sheets can't be
+            # read, so fetch those by href instead.
             baked_css = page.evaluate("""async () => {
               const parts = [];
+              const seen = new Set();
               const absolutize = (css, base) => css.replace(
-                /url\\((['"]?)(?!data:|https?:|blob:|#|\/)([^'")]+)\\1\\)/g,
+                /url\\((['"]?)(?!data:|https?:|blob:|#|\\/)([^'")]+)\\1\\)/g,
                 (m, q, u) => 'url("' + new URL(u, base).href + '")');
-              for (const sheet of document.adoptedStyleSheets) {
-                try { parts.push([...sheet.cssRules].map(r => r.cssText).join('\\n')); } catch (e) {}
+              let i = 0;
+              for (const sheet of document.styleSheets) {
+                try {
+                  const rules = [...sheet.cssRules].map(r => r.cssText).join('\\n');
+                  if (rules.trim()) {
+                    parts.push('/* sheet ' + (sheet.href || 'constructed-' + i) + ' */\\n' + rules);
+                    if (sheet.href) seen.add(sheet.href);
+                  }
+                } catch (e) {}
+                i++;
               }
               for (const link of document.querySelectorAll('link[rel~=stylesheet]')) {
+                if (seen.has(link.href)) continue;
                 try {
                   const t = await (await fetch(link.href)).text();
                   parts.push('/* ' + link.href + ' */\\n' + absolutize(t, link.href));
