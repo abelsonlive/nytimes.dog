@@ -186,14 +186,9 @@ DOGIFY_JS = r"""
 // the original photos, so this watcher keeps the dogs in place.
 (() => {
   const GIFS = __GIF_URLS__;
-  const ASHLEY = __ASHLEY_URLS__; // Brian's dog: always the first gif dealt
+  const ASHLEY = __ASHLEY_URLS__; // Brian's dog: always prominent near the top
   let order = [];
-  let firstDeal = true;
   const next = () => {
-    if (firstDeal && ASHLEY.length) {
-      firstDeal = false;
-      return ASHLEY[Math.floor(Math.random() * ASHLEY.length)];
-    }
     if (!order.length) {
       order = [...GIFS];
       for (let i = order.length - 1; i > 0; i--) {
@@ -280,6 +275,22 @@ DOGIFY_JS = r"""
   };
   zap();
   setInterval(zap, 3000);
+  // Ashley (Brian's dog) always gets the largest image slot in the first
+  // viewport; the element keeps her gif across repaints via `assigned`.
+  let ashleyPlaced = false;
+  const putAshley = () => {
+    if (ashleyPlaced || !ASHLEY.length) return;
+    const imgs = [...document.querySelectorAll('img')]
+      .filter(i => i.getBoundingClientRect().top < innerHeight && i.getBoundingClientRect().width > 250)
+      .sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width);
+    if (!imgs.length) return;
+    assigned.set(imgs[0], ASHLEY[Math.floor(Math.random() * ASHLEY.length)]);
+    paint(imgs[0]);
+    ashleyPlaced = true;
+  };
+  putAshley();
+  setTimeout(putAshley, 1500);
+  setTimeout(putAshley, 4000);
   // The floating mini-nav's show/hide scroll listener is CORS-broken on our
   // origin; reimplement it. NYT parks it offscreen via transform+visibility
   // until the masthead is scrolled past. Look it up lazily: this script runs
