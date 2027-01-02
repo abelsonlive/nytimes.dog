@@ -54,7 +54,7 @@
   };
   const dogFor = el => {
     const held = assigned.get(el);
-    if (held && owner.get(held) === el) return held;
+    if (held && owner.get(gid(held)) === el) return held;
     const baked = nameIn(el.src || el.poster);
     if (baked && !taken(baked, el)) return claim(el, baked);
     const match = (MATCH[storyOf(el)] || []).find(n => !taken(n, el));
