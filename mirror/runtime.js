@@ -131,6 +131,15 @@
       }
     }
     for (const el of document.querySelectorAll('[data-testid="onsite-messaging-unit-barOne"]')) el.style.display = 'none';
+    // NYT's inline "etched" widgets re-mount on our page and render twice.
+    for (const mount of document.querySelectorAll('.mount-point')) {
+      const seen = new Set();
+      for (const child of [...mount.children]) {
+        const key = child.textContent.trim();
+        if (key && seen.has(key)) child.remove();
+        else seen.add(key);
+      }
+    }
   };
   const stickNav = () => {
     const stuck = scrollY > 400;
