@@ -251,14 +251,25 @@ DOGIFY_JS = r"""
   zap();
   setInterval(zap, 3000);
   // The floating mini-nav's show/hide scroll listener is CORS-broken on our
-  // origin; reimplement it. NYT parks it at top:-70 until the masthead is
-  // scrolled past.
-  const miniNav = document.querySelector('[class*=floatingMiniNavContainer]');
-  if (miniNav) {
-    const onScroll = () => { miniNav.style.top = (window.scrollY > 400 ? 0 : -70) + 'px'; };
-    addEventListener('scroll', onScroll, { passive: true });
-    onScroll();
-  }
+  // origin; reimplement it. NYT parks it offscreen via transform+visibility
+  // until the masthead is scrolled past. Look it up lazily: this script runs
+  // in <head>, long before the nav exists in the DOM.
+  let miniNavEls = null;
+  const fixNav = () => {
+    if (!miniNavEls) {
+      const nav = document.querySelector('[class*=floatingMiniNavContainer]');
+      const cover = document.querySelector('[class*=floatingMiniNavCover]');
+      if (!nav) return;
+      miniNavEls = [nav, cover].filter(Boolean);
+    }
+    const stuck = window.scrollY > 400;
+    for (const el of miniNavEls) {
+      el.style.transform = stuck ? 'none' : '';
+      el.style.visibility = stuck ? 'visible' : '';
+    }
+  };
+  addEventListener('scroll', fixNav, { passive: true });
+  setInterval(fixNav, 1000);
   scan(document);
   setInterval(() => scan(document), 2000); // belt and braces
 })();
