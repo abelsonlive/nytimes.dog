@@ -263,7 +263,7 @@
 
   const credit = () => {
     if (document.getElementById('nytimes-dog-credit')) return;
-    const logo = document.querySelector('[data-testid="masthead-desktop-logo"]');
+    const logo = document.querySelector('[data-testid="masthead-desktop-logo"], [data-testid="masthead-mobile-logo"]');
     const svg = logo && logo.querySelector('svg');
     if (!svg) return;
     const style = make('style', '', `
