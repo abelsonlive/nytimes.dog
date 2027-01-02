@@ -275,7 +275,7 @@
     const box = make('div');
     box.id = 'nytimes-dog-credit';
     box.innerHTML = '<button type="button" aria-label="About this site">\u{1F415}</button><span>parody site by '
-      + '<a href="https://brian.abelson.live">brian abelson</a>, creator of nytimes.cat</span>';
+      + '<a href="https://brian.abelson.live">brian abelson</a>, creator of <a href="https://nypost.com/2015/04/30/new-york-times-parody-site-goes-catatonic/">nytimes.cat</a></span>';
     document.head.append(style);
     logo.append(box);
     logo.style.position = 'relative';
